@@ -8,6 +8,7 @@
     ".": "./src/index.js"
   },
   "files": [
-    "src"
+    "src",
+    "demo.html"
   ]
 }

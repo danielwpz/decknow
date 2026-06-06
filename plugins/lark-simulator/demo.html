@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lark Simulator Plugin Demo</title>
+    <script src="../../packages/runtime-standard/decknow.js"></script>
+  </head>
+  <body>
+    <dk-deck theme="terminal-green" fit="contain">
+      <dk-slide surface="none" content-width="full">
+        <dk-lark-simulator step="0">
+          <script type="application/json">
+            {
+              "accounts": {
+                "alex": {
+                  "name": "Alex",
+                  "subtitle": "Operations",
+                  "avatar": { "text": "A", "from": "#3370ff", "to": "#1b4ecc" },
+                  "botChatId": "assistant-hub",
+                  "chats": [
+                    {
+                      "id": "assistant-hub",
+                      "name": "Assistant Hub",
+                      "tag": "Bot",
+                      "subtitle": "Creates workspace helpers",
+                      "avatar": { "icon": "bot", "seed": "assistant-hub" },
+                      "time": "09:30",
+                      "preview": "What should I create today?",
+                      "pinned": true
+                    },
+                    {
+                      "id": "project-room",
+                      "name": "Project Room",
+                      "avatar": { "text": "P", "color": "#596273" },
+                      "time": "09:12",
+                      "preview": "Review the weekly status."
+                    }
+                  ]
+                }
+              },
+              "initial": {
+                "account": "alex",
+                "chat": "assistant-hub",
+                "messages": {
+                  "assistant-hub": [
+                    {
+                      "from": "bot",
+                      "text": "Tell me what helper you want to add.",
+                      "time": "09:30"
+                    }
+                  ]
+                }
+              },
+              "script": [
+                {
+                  "do": [
+                    ["type", "Create a bot for weekly status updates."],
+                    ["send"]
+                  ]
+                },
+                {
+                  "do": [
+                    [
+                      "reply",
+                      "I can create that helper now.",
+                      {
+                        "card": {
+                          "title": "Create helper",
+                          "banner": {
+                            "title": "Ready to create",
+                            "subtitle": "One new bot will be added to the chat list.",
+                            "tone": "success"
+                          },
+                          "html": "<p>Target: weekly status updates</p><button class='primary' data-dk-lark-button='create-status-bot'>Create bot</button>"
+                        }
+                      }
+                    ]
+                  ]
+                },
+                {
+                  "do": [
+                    ["pressButton", { "id": "create-status-bot", "duration": 700 }],
+                    [
+                      "createChat",
+                      {
+                        "id": "status-bot",
+                        "name": "Status Bot",
+                        "tag": "Bot",
+                        "subtitle": "Weekly status assistant",
+                        "avatar": { "icon": "bot", "seed": "status-bot" },
+                        "time": "now",
+                        "preview": "How should I format the update?",
+                        "highlight": 1600,
+                        "messages": [
+                          {
+                            "from": "bot",
+                            "text": "Hi, I can help prepare weekly status updates.",
+                            "time": "now"
+                          }
+                        ]
+                      }
+                    ],
+                    ["reply", "Status Bot has been created.", { "chatId": "assistant-hub" }]
+                  ]
+                },
+                {
+                  "do": [["chat", "status-bot"]]
+                },
+                {
+                  "do": [
+                    ["type", "Use a concise summary, risks, and next steps."],
+                    ["send"]
+                  ]
+                },
+                {
+                  "do": [
+                    [
+                      "reply",
+                      "",
+                      {
+                        "card": {
+                          "banner": {
+                            "title": "Configuration saved",
+                            "subtitle": "The helper is ready for future requests.",
+                            "tone": "success"
+                          },
+                          "fields": [
+                            { "label": "Purpose", "value": "Weekly status updates" },
+                            { "label": "Format", "value": "Summary, risks, next steps" }
+                          ],
+                          "actions": [{ "label": "Open Project Room", "primary": true }]
+                        }
+                      }
+                    ]
+                  ]
+                }
+              ]
+            }
+          </script>
+        </dk-lark-simulator>
+      </dk-slide>
+    </dk-deck>
+  </body>
+</html>

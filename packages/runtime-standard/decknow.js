@@ -1679,11 +1679,19 @@
     font-size: 12px;
   }
 
+  .dk-lark-chat-avatar svg,
+  .dk-lark-message-avatar svg {
+    width: 24px;
+    height: 24px;
+  }
+
   .dk-lark-account-avatar svg,
   .dk-lark-nav-avatar svg,
-  .dk-lark-chat-avatar svg,
-  .dk-lark-header-avatar svg,
-  .dk-lark-message-avatar svg,
+  .dk-lark-header-avatar svg {
+    width: 22px;
+    height: 22px;
+  }
+
   .dk-lark-icon-button svg,
   .dk-lark-header-actions svg,
   .dk-lark-composer button svg,
