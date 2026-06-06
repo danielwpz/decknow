@@ -1,0 +1,13 @@
+{
+  "name": "@decknow/plugin-lark-simulator",
+  "version": "0.0.1",
+  "type": "module",
+  "description": "Built-in scripted Lark-style simulator for interactive Decknow demos.",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src"
+  ]
+}

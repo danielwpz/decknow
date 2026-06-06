@@ -1,4 +1,5 @@
 import { createDiagramBasicPlugin } from "@decknow/plugin-diagram-basic";
+import { createLarkSimulatorPlugin } from "@decknow/plugin-lark-simulator";
 import { createPaperInkThemePlugin } from "@decknow/plugin-theme-paper-ink";
 import { createTerminalGreenThemePlugin } from "@decknow/plugin-theme-terminal-green";
 import { createPluginRegistry } from "./plugin-registry.js";
@@ -19,7 +20,13 @@ const runtimeReady = new Promise((resolve) => {
 const pluginRegistry = createPluginRegistry(
   {},
   {
-    officialPluginNames: ["core", "theme:terminal-green", "theme:paper-ink", "diagram-basic"],
+    officialPluginNames: [
+      "core",
+      "theme:terminal-green",
+      "theme:paper-ink",
+      "diagram-basic",
+      "lark-simulator",
+    ],
   }
 );
 
@@ -2160,6 +2167,7 @@ pluginRegistry.registerBuiltInPlugin({
 });
 
 pluginRegistry.registerBuiltInPlugin(createDiagramBasicPlugin(DECKNOW_VERSION));
+pluginRegistry.registerBuiltInPlugin(createLarkSimulatorPlugin(DECKNOW_VERSION));
 
 function plainElementClass() {
   return class extends HTMLElement {};

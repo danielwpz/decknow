@@ -533,7 +533,10 @@ export function validateHtml(entryFile) {
     }
   }
 
-  const scriptTags = [...html.matchAll(/<script\b[^>]*>/gi)].map((match) => match[0]);
+  const htmlForScriptWarnings = stripDeclarativeJsonScripts(html);
+  const scriptTags = [...htmlForScriptWarnings.matchAll(/<script\b[^>]*>/gi)].map(
+    (match) => match[0]
+  );
   if (scriptTags.some((tag) => !isDecknowRuntimeScriptTag(tag))) {
     warnings.push(
       'Raw <script> detected. This is allowed as an escape hatch, but prefer dk-raw reason="...".'
@@ -554,6 +557,12 @@ export function validateHtml(entryFile) {
     errors,
     warnings,
   };
+}
+
+function stripDeclarativeJsonScripts(html) {
+  return html.replace(/<dk-lark-simulator\b[\s\S]*?<\/dk-lark-simulator>/gi, (block) =>
+    block.replace(/<script\b[^>]*\btype=["']application\/json["'][^>]*>[\s\S]*?<\/script>/gi, "")
+  );
 }
 
 function countMatches(text, pattern) {

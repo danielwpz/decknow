@@ -691,6 +691,2293 @@
     };
   }
 
+  // plugins/lark-simulator/src/state.js
+  function createRuntimeState(scenario) {
+    const accountId = scenario.initial?.account || Object.keys(scenario.accounts || {})[0];
+    const account = scenario.accounts?.[accountId] || {};
+    const chatId = scenario.initial?.chat || account.botChatId || account.chats?.[0]?.id || "";
+    return {
+      accountId,
+      chatId,
+      accounts: normalizeAccounts(scenario.accounts),
+      messages: normalizeMessages(scenario.initial?.messages),
+      composer: "",
+      banner: scenario.initial?.banner || null,
+      highlight: null,
+      pressedButton: null,
+      stepIndex: -1,
+      script: Array.isArray(scenario.script) ? scenario.script : []
+    };
+  }
+  function currentAccount(scenario, state) {
+    return state.accounts?.[state.accountId] || scenario.accounts?.[state.accountId] || firstValue(state.accounts) || firstValue(scenario.accounts) || {};
+  }
+  function currentChat(scenario, state) {
+    const account = currentAccount(scenario, state);
+    return account.chats?.find((chat) => chat.id === state.chatId) || account.chats?.[0] || {};
+  }
+  function ensureChatMessages(state, chatId = state.chatId) {
+    state.messages[chatId] ||= [];
+    return state.messages[chatId];
+  }
+  function normalizeMessages(messages) {
+    const normalized = {};
+    for (const [chatId, entries] of Object.entries(messages || {})) {
+      normalized[chatId] = Array.isArray(entries) ? entries.map((entry) => ({ ...entry })) : [];
+    }
+    return normalized;
+  }
+  function normalizeAccounts(accounts) {
+    const normalized = {};
+    for (const [accountId, account] of Object.entries(accounts || {})) {
+      normalized[accountId] = {
+        ...account,
+        chats: Array.isArray(account.chats) ? account.chats.map((chat) => ({ ...chat })) : []
+      };
+    }
+    return normalized;
+  }
+  function firstValue(record = {}) {
+    return Object.values(record)[0];
+  }
+
+  // plugins/lark-simulator/src/actions.js
+  async function runScriptToStep(controller, targetStep, options = {}) {
+    controller.state = createRuntimeState(controller.scenario);
+    controller.render();
+    const max = Math.min(Number(targetStep) || 0, controller.state.script.length - 1);
+    for (let index = 0; index <= max; index += 1) {
+      controller.state.stepIndex = index;
+      await runStep(controller, controller.state.script[index], options);
+    }
+    controller.render();
+  }
+  async function runStep(controller, step, options = {}) {
+    for (const action of step?.do || []) {
+      await runAction(controller, action, options);
+    }
+  }
+  async function runAction(controller, action, options = {}) {
+    if (!Array.isArray(action)) return;
+    const [rawName, ...args] = action;
+    const name = normalizeActionName(rawName);
+    const fast = Boolean(options.instant);
+    if (name === "account") switchAccount(controller, args[0]);
+    else if (name === "chat") switchChat(controller, args[0]);
+    else if (name === "createChat") await createChat(controller, args[0], fast);
+    else if (name === "clear") clearMessages(controller);
+    else if (name === "msg") addMessage(controller, args[0]);
+    else if (name === "type") await typeComposer(controller, args[0], fast);
+    else if (name === "send") sendComposer(controller);
+    else if (name === "reply") await reply(controller, args[0], args[1], fast);
+    else if (name === "pressButton") await pressButton(controller, args[0], args[1], fast);
+    else if (name === "banner") setBanner(controller, args[0], args[1]);
+    else if (name === "highlight") await controller.highlight(args[0], args[1], fast);
+    else if (name === "wait" && !fast) await controller.sleep(Number(args[0]) || 0);
+    if (!fast && !["type", "reply", "highlight", "pressButton", "wait", "createChat"].includes(name)) {
+      controller.render();
+    }
+  }
+  function normalizeActionName(name) {
+    const aliases = {
+      ai: "reply",
+      focus: "chat",
+      createBot: "createChat",
+      addChat: "createChat",
+      clickButton: "pressButton",
+      tapButton: "pressButton",
+      userType: "type",
+      clearMessages: "clear"
+    };
+    return aliases[name] || name;
+  }
+  function switchAccount(controller, accountId) {
+    if (!controller.state.accounts?.[accountId]) return;
+    controller.state.accountId = accountId;
+    const account = currentAccount(controller.scenario, controller.state);
+    controller.state.chatId = account.botChatId || account.chats?.[0]?.id || controller.state.chatId;
+    controller.state.composer = "";
+  }
+  function switchChat(controller, target) {
+    if (controller.state.accounts?.[target]) {
+      switchAccount(controller, target);
+      return;
+    }
+    const account = currentAccount(controller.scenario, controller.state);
+    if (account.chats?.some((chat) => chat.id === target)) controller.state.chatId = target;
+    controller.state.composer = "";
+  }
+  async function createChat(controller, value = {}, fast) {
+    const account = currentAccount(controller.scenario, controller.state);
+    const chat = normalizeChat(value);
+    if (!chat.id) return;
+    const existingIndex = account.chats?.findIndex((entry) => entry.id === chat.id) ?? -1;
+    if (existingIndex >= 0) {
+      account.chats[existingIndex] = { ...account.chats[existingIndex], ...chat };
+    } else {
+      account.chats ||= [];
+      account.chats.unshift(chat);
+    }
+    if (Array.isArray(value.messages)) {
+      controller.state.messages[chat.id] = value.messages.map((message) => ({ ...message }));
+    } else {
+      ensureChatMessages(controller.state, chat.id);
+    }
+    if (value.switch === true) controller.state.chatId = chat.id;
+    controller.render();
+    if (value.highlight !== false) {
+      await controller.highlight(`chat:${chat.id}`, value.highlight || 1400, fast);
+    }
+  }
+  function normalizeChat(value) {
+    const chat = typeof value === "string" ? {
+      id: value,
+      name: value
+    } : { ...value };
+    delete chat.messages;
+    delete chat.switch;
+    delete chat.highlight;
+    return chat;
+  }
+  function clearMessages(controller) {
+    controller.state.messages[controller.state.chatId] = [];
+  }
+  function addMessage(controller, message = {}) {
+    const normalized = normalizeMessage(message, controller.state.chatId);
+    ensureChatMessages(controller.state, normalized.chatId).push(normalized.message);
+  }
+  async function typeComposer(controller, text = "", fast) {
+    const value = String(text);
+    if (fast) {
+      controller.state.composer = value;
+      return;
+    }
+    controller.state.composer = "";
+    for (const char of value) {
+      controller.state.composer += char;
+      controller.render();
+      await controller.sleep(18);
+    }
+  }
+  function sendComposer(controller) {
+    const text = controller.state.composer.trim();
+    if (!text) return;
+    addMessage(controller, { from: "user", text, time: "now" });
+    controller.state.composer = "";
+  }
+  async function reply(controller, text = "", options = {}, fast) {
+    const normalized = normalizeMessage(
+      { from: "bot", text: fast ? String(text) : "", ...options },
+      controller.state.chatId
+    );
+    const message = normalized.message;
+    const deferredCard = !fast ? message.card : null;
+    if (deferredCard) delete message.card;
+    ensureChatMessages(controller.state, normalized.chatId).push(message);
+    if (fast) return;
+    for (const char of String(text)) {
+      message.text += char;
+      controller.render();
+      await controller.sleep(12);
+    }
+    if (deferredCard) {
+      message.card = deferredCard;
+      controller.render();
+    }
+  }
+  function normalizeMessage(message, fallbackChatId) {
+    const { chat, chatId, to, ...cleanMessage } = message || {};
+    return {
+      chatId: chatId || chat || to || fallbackChatId,
+      message: cleanMessage
+    };
+  }
+  async function pressButton(controller, target = {}, duration, fast) {
+    if (fast) return;
+    const config = typeof target === "string" ? {
+      label: target
+    } : { ...target };
+    controller.state.pressedButton = config;
+    controller.render();
+    await controller.sleep(Number(config.duration ?? duration) || 650);
+    controller.state.pressedButton = null;
+    controller.render();
+  }
+  function setBanner(controller, value, body) {
+    if (value === false || value == null) {
+      controller.state.banner = null;
+    } else if (typeof value === "string") {
+      controller.state.banner = { title: value, body: body || "" };
+    } else {
+      controller.state.banner = value === true ? { title: "\u8D26\u53F7\u5DF2\u505C\u7528", body: "" } : value;
+    }
+  }
+
+  // plugins/lark-simulator/src/data.js
+  var DEFAULT_SCENARIO = {
+    accounts: {
+      alice: {
+        name: "Alice",
+        subtitle: "Product Ops",
+        email: "alice@example.com",
+        avatar: { text: "A", from: "#3370ff", to: "#1b4ecc" },
+        chats: [
+          {
+            id: "assistant",
+            name: "AI Assistant",
+            subtitle: "Enterprise bot",
+            avatar: { icon: "bot", from: "#3370ff", to: "#1b4ecc" },
+            pinned: true,
+            time: "14:20",
+            preview: "Ready for your next request."
+          }
+        ]
+      }
+    },
+    initial: {
+      account: "alice",
+      chat: "assistant",
+      messages: {
+        assistant: [
+          {
+            from: "bot",
+            text: "Hi, I can help demonstrate a scripted Lark workflow.",
+            time: "14:20"
+          }
+        ]
+      }
+    },
+    script: []
+  };
+  function cloneScenario(value) {
+    return JSON.parse(JSON.stringify(value));
+  }
+
+  // plugins/lark-simulator/src/json.js
+  function readScenario(host) {
+    const inline = host.querySelector(':scope > script[type="application/json"]');
+    const raw = inline?.textContent?.trim();
+    if (!raw) return cloneScenario(DEFAULT_SCENARIO);
+    try {
+      return mergeScenario(DEFAULT_SCENARIO, JSON.parse(raw));
+    } catch (error) {
+      host.dataset.dkLarkError = error?.message || "Invalid simulator JSON";
+      return cloneScenario(DEFAULT_SCENARIO);
+    }
+  }
+  function mergeScenario(defaults, value) {
+    const scenario = cloneScenario(defaults);
+    if (!value || typeof value !== "object") return scenario;
+    if (value.accounts) {
+      scenario.accounts = value.accounts;
+      scenario.initial = defaultInitialForAccounts(value.accounts);
+    }
+    if (value.initial) scenario.initial = { ...scenario.initial, ...value.initial };
+    if (Array.isArray(value.script)) scenario.script = value.script;
+    return scenario;
+  }
+  function defaultInitialForAccounts(accounts) {
+    const accountId = Object.keys(accounts || {})[0] || "";
+    const account = accounts?.[accountId] || {};
+    return {
+      account: accountId,
+      chat: account.botChatId || account.chats?.[0]?.id || "",
+      messages: {}
+    };
+  }
+
+  // plugins/lark-simulator/src/dom.js
+  function h(tag, attrs = {}, children = []) {
+    const element = document.createElement(tag);
+    for (const [key, value] of Object.entries(attrs || {})) {
+      if (value == null || value === false) continue;
+      if (key === "class") element.className = value;
+      else if (key === "text") element.textContent = value;
+      else if (key === "html") element.innerHTML = value;
+      else if (key === "style") Object.assign(element.style, value);
+      else if (key.startsWith("on") && typeof value === "function") {
+        element.addEventListener(key.slice(2), value);
+      } else if (value === true) {
+        element.setAttribute(key, "");
+      } else {
+        element.setAttribute(key, value);
+      }
+    }
+    for (const child of Array.isArray(children) ? children : [children]) {
+      if (child == null) continue;
+      element.append(child.nodeType ? child : document.createTextNode(String(child)));
+    }
+    return element;
+  }
+  var AVATAR_PALETTE = [
+    ["#3370ff", "#1b4ecc"],
+    ["#12b981", "#047857"],
+    ["#f97316", "#c2410c"],
+    ["#ec4899", "#be185d"],
+    ["#8b5cf6", "#6d28d9"],
+    ["#06b6d4", "#0e7490"],
+    ["#84cc16", "#4d7c0f"],
+    ["#f59e0b", "#b45309"],
+    ["#64748b", "#334155"],
+    ["#ef4444", "#b91c1c"]
+  ];
+  function icon(name) {
+    const icons = {
+      bot: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="8" width="14" height="10" rx="2.5"/><path d="M12 4v4M9.5 15.5h5"/><circle cx="9.5" cy="13" r="1" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13" r="1" fill="currentColor" stroke="none"/></svg>',
+      check: '<svg viewBox="0 0 18 18" fill="currentColor"><path d="M9 2.25a6.75 6.75 0 1 0 0 13.5 6.75 6.75 0 0 0 0-13.5Zm3.08 5.34-3.67 3.66a.7.7 0 0 1-.99 0L5.8 9.63a.7.7 0 1 1 .99-.99l1.13 1.13 3.17-3.17a.7.7 0 0 1 .99.99Z"/></svg>',
+      message: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5A2.5 2.5 0 0 1 5.5 2h7A2.5 2.5 0 0 1 15 4.5v5A2.5 2.5 0 0 1 12.5 12H8l-4 3v-3.2A2.5 2.5 0 0 1 3 9.5z"/></svg>',
+      calendar: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="3" y="4" width="12" height="11" rx="1.5"/><path d="M3 7h12M6 2.5v3M12 2.5v3"/></svg>',
+      contact: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="7" cy="6" r="3"/><path d="M2.5 15c0-3 2-5 4.5-5s4.5 2 4.5 5M13 5v4M11 7h4"/></svg>',
+      cut: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="5" cy="5.5" r="2"/><circle cx="5" cy="12.5" r="2"/><path d="M6.7 6.7 15 15M6.7 11.3 15 3"/></svg>',
+      docs: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M5 2.5h5l3 3V15a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1z"/><path d="M10 2.5v3h3M6.5 9h5M6.5 12h5"/></svg>',
+      emoji: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><circle cx="9" cy="9" r="6.5"/><circle cx="7" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="11" cy="8" r=".7" fill="currentColor" stroke="none"/><path d="M6.5 11c.7 1 1.5 1.5 2.5 1.5s1.8-.5 2.5-1.5"/></svg>',
+      expand: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M6.5 3H3v3.5M11.5 3H15v3.5M6.5 15H3v-3.5M11.5 15H15v-3.5"/></svg>',
+      panel: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M4 5h10M4 9h10M4 13h7"/></svg>',
+      search: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.4"/><path d="m10.2 10.2 3.2 3.2"/></svg>',
+      send: '<svg viewBox="0 0 18 18" fill="currentColor"><path d="M3 14.5 16 9 3 3.5v4L11 9l-8 1.5z"/></svg>',
+      video: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><rect x="2.5" y="5" width="10" height="8" rx="1.5"/><path d="M12.5 8 16 6v6l-3.5-2"/></svg>',
+      workbench: '<svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.45"><path d="M3 7h12v8H3zM6 7V4.5A1.5 1.5 0 0 1 7.5 3h3A1.5 1.5 0 0 1 12 4.5V7"/></svg>',
+      plus: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>',
+      more: '<svg viewBox="0 0 16 16" fill="currentColor"><circle cx="4" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12" cy="8" r="1.2"/></svg>'
+    };
+    return icons[name] || icons.message;
+  }
+  function makeAvatar(avatar = {}, className = "dk-lark-avatar") {
+    const resolved = avatar || {};
+    const style = avatarStyle(resolved);
+    if (resolved.textColor) style.color = resolved.textColor;
+    return h("div", { class: className, style, html: resolved.icon ? icon(resolved.icon) : null }, [
+      resolved.icon ? null : resolved.text || "?"
+    ]);
+  }
+  function displayText(value) {
+    return String(value || "").replace(/\\n/g, "\n");
+  }
+  function avatarStyle(avatar) {
+    if (avatar.from) {
+      return {
+        background: `linear-gradient(140deg, ${avatar.from}, ${avatar.to || avatar.from})`
+      };
+    }
+    if (avatar.color) return { background: avatar.color };
+    const [from, to] = AVATAR_PALETTE[hashSeed(avatar.seed || avatar.text || avatar.icon || "?")];
+    return { background: `linear-gradient(140deg, ${from}, ${to})` };
+  }
+  function hashSeed(value) {
+    let hash = 2166136261;
+    for (const char of String(value || "?")) {
+      hash ^= char.codePointAt(0);
+      hash = Math.imul(hash, 16777619);
+    }
+    return (hash >>> 0) % AVATAR_PALETTE.length;
+  }
+
+  // plugins/lark-simulator/src/render.js
+  function renderSimulator(controller) {
+    const host = controller.host;
+    host.replaceChildren(renderWindow(controller));
+    markHighlighted(host, controller.state.highlight);
+    markPressedButton(host, controller.state.pressedButton);
+    scrollMessages(host);
+  }
+  function renderWindow(controller) {
+    return h("div", { class: "dk-lark-window" }, [
+      h("div", { class: "dk-lark-shell" }, [
+        renderAppRail(controller),
+        renderConversationPanel(controller),
+        renderMain(controller)
+      ]),
+      renderControls(controller)
+    ]);
+  }
+  function renderAppRail(controller) {
+    const account = currentAccount(controller.scenario, controller.state);
+    return h("aside", { class: "dk-lark-rail" }, [
+      h("div", { class: "dk-lark-traffic", "aria-hidden": "true" }, [
+        h("span", { class: "red" }),
+        h("span", { class: "yellow" }),
+        h("span", { class: "green" })
+      ]),
+      h(
+        "button",
+        {
+          class: "dk-lark-account",
+          title: account.email || account.name || "account",
+          "data-dk-lark-target": "account"
+        },
+        [
+          makeAvatar(account.avatar || textAvatar(account.name), "dk-lark-account-avatar"),
+          h("span", { class: "dk-lark-account-name", text: account.name || "User" })
+        ]
+      ),
+      h("button", { class: "dk-lark-rail-round", title: "\u641C\u7D22", html: icon("search") }),
+      h("button", { class: "dk-lark-rail-round", title: "\u65B0\u5EFA", html: icon("plus") }),
+      h("nav", { class: "dk-lark-nav", "aria-label": "Lark navigation" }, [
+        navItem("\u6D88\u606F", "message", true, "1"),
+        navItem("\u65E5\u5386", "calendar"),
+        navItem("\u4E91\u6587\u6863", "docs"),
+        navItem("\u77E5\u8BC6\u5E93", "docs"),
+        navItem("\u66F4\u591A", "more"),
+        navItem("\u901A\u8BAF\u5F55", "contact"),
+        navItem("\u89C6\u9891\u4F1A\u8BAE", "video"),
+        navItem("\u5DE5\u4F5C\u53F0", "workbench")
+      ])
+    ]);
+  }
+  function renderConversationPanel(controller) {
+    const account = currentAccount(controller.scenario, controller.state);
+    return h("aside", { class: "dk-lark-sidebar" }, [
+      h("header", { class: "dk-lark-sidebar-header" }, [
+        h("div", { class: "dk-lark-sidebar-title" }, [
+          h("span", { class: "dk-lark-sidebar-menu", html: icon("panel") }),
+          h("span", { text: "\u6D88\u606F" })
+        ]),
+        h("div", { class: "dk-lark-workspaces" }, workspaceItems(account))
+      ]),
+      h("section", { class: "dk-lark-chat-list" }, [
+        h(
+          "div",
+          { class: "dk-lark-chat-items" },
+          account.chats?.map((chat) => chatItem(controller, chat))
+        )
+      ])
+    ]);
+  }
+  function navItem(label, iconName, active = false, badge = "") {
+    return h("button", { class: `dk-lark-nav-item${active ? " active" : ""}`, title: label }, [
+      h("span", { html: icon(iconName) }),
+      h("span", { text: label }),
+      badge ? h("span", { class: "dk-lark-nav-badge", text: badge }) : null
+    ]);
+  }
+  function workspaceItems(account) {
+    const items = account.workspaces || [
+      { text: "W", label: "Workspace", color: "#e58a2b" },
+      { text: "O", label: "Operations", color: "#18b956" },
+      { text: "N", label: "News", color: "#55c55a", badge: "1" },
+      { text: "P", label: "Project", color: "#4185f4" }
+    ];
+    return items.map(
+      (item) => h("button", { class: "dk-lark-workspace", title: item.label || item.text }, [
+        h("span", { style: { background: item.color || "#5f9cff" }, text: item.text || "?" }),
+        item.badge ? h("em", { text: item.badge }) : null
+      ])
+    );
+  }
+  function chatItem(controller, chat) {
+    const active = chat.id === controller.state.chatId;
+    return h(
+      "button",
+      {
+        class: `dk-lark-chat-item${active ? " active" : ""}`,
+        "data-dk-lark-chat": chat.id,
+        "data-dk-lark-target": `chat:${chat.id}`,
+        onclick: () => {
+          controller.state.chatId = chat.id;
+          controller.state.composer = "";
+          controller.render();
+        }
+      },
+      [
+        makeAvatar(chat.avatar || textAvatar(chat.name), "dk-lark-chat-avatar"),
+        h("span", { class: "dk-lark-chat-meta" }, [
+          h("span", { class: "dk-lark-chat-row" }, [
+            renderNameWithTag("span", "dk-lark-chat-name", chat.name, chat.tag),
+            h("span", { class: "dk-lark-chat-time", text: chat.time || "" })
+          ]),
+          h("span", { class: "dk-lark-chat-preview", text: chat.preview || chat.subtitle || "" })
+        ])
+      ]
+    );
+  }
+  function renderMain(controller) {
+    const chat = currentChat(controller.scenario, controller.state);
+    return h("main", { class: "dk-lark-main" }, [
+      renderChatHeader(chat),
+      renderRoomTabs(chat),
+      controller.state.banner ? renderBanner(controller.state.banner) : renderAnnouncement(chat),
+      renderMessages(controller),
+      renderComposer(controller)
+    ]);
+  }
+  function renderChatHeader(chat) {
+    return h(
+      "header",
+      {
+        class: "dk-lark-chat-header",
+        "data-dk-lark-target": "chat-header"
+      },
+      [
+        makeAvatar(chat.avatar || textAvatar(chat.name), "dk-lark-header-avatar"),
+        h("div", { class: "dk-lark-header-text" }, [
+          renderNameWithTag("div", "dk-lark-header-title", chat.name || "Chat", chat.tag),
+          h("div", {
+            class: "dk-lark-header-subtitle",
+            text: chat.subtitle || `\u{1F465} ${chat.memberCount || "1987"} \xB7 \u7FA4\u804A`
+          })
+        ]),
+        h("div", { class: "dk-lark-header-actions" }, [
+          h("button", { title: "search", html: icon("search") }),
+          h("button", { title: "video", html: icon("video") }),
+          h("button", { title: "invite", html: icon("contact") }),
+          h("button", { title: "calendar", html: icon("calendar") }),
+          h("button", { title: "more", html: icon("more") })
+        ])
+      ]
+    );
+  }
+  function renderRoomTabs(chat) {
+    const tabs = chat.tabs || ["\u6D88\u606F", "\u4E91\u6587\u6863", "\u7FA4\u516C\u544A", "Pin", "\u6587\u4EF6"];
+    return h("nav", { class: "dk-lark-room-tabs", "aria-label": "Chat tabs" }, [
+      ...tabs.map((tab, index) => h("button", { class: index === 0 ? "active" : "", text: tab })),
+      h("button", { class: "dk-lark-tab-add", html: icon("plus"), title: "add tab" })
+    ]);
+  }
+  function renderBanner(banner) {
+    return h("div", { class: "dk-lark-banner", "data-dk-lark-target": "banner" }, [
+      h("strong", { text: banner.title || "\u63D0\u793A" }),
+      h("span", { text: banner.body || "" })
+    ]);
+  }
+  function renderAnnouncement(chat) {
+    const announcement = chat.announcement;
+    if (!announcement) return null;
+    return h("section", { class: "dk-lark-announcement", "data-dk-lark-target": "announcement" }, [
+      h("div", { class: "dk-lark-announcement-author" }, [
+        h("span", { class: "dk-lark-announcement-icon", text: announcement.icon || "\u{1F4CC}" }),
+        h("strong", { text: announcement.author || "\u7FA4\u516C\u544A" }),
+        h("span", { text: announcement.meta || "" })
+      ]),
+      h("div", { class: "dk-lark-announcement-body", text: displayText(announcement.text) }),
+      h("button", { class: "dk-lark-announcement-close", title: "close", text: "\xD7" })
+    ]);
+  }
+  function renderMessages(controller) {
+    const messages = controller.state.messages[controller.state.chatId] || [];
+    return h(
+      "section",
+      {
+        class: "dk-lark-messages",
+        "data-dk-lark-target": "messages",
+        onclick: (event) => {
+          if (event.target.closest("button")) return;
+          controller.next();
+        }
+      },
+      messages.map((message, index) => renderMessage(controller, message, index))
+    );
+  }
+  function renderMessage(controller, message, index) {
+    if (message.type === "divider") {
+      return h("div", { class: "dk-lark-divider", text: message.text || message.label || "" });
+    }
+    const account = currentAccount(controller.scenario, controller.state);
+    const chat = currentChat(controller.scenario, controller.state);
+    const fromUser = message.from === "user";
+    const name = message.name || (fromUser ? account.name : chat.name);
+    const tag = message.tag || (fromUser ? account.tag : chat.tag);
+    const avatar = avatarForMessage(message, { account, chat, fromUser, name });
+    return h(
+      "article",
+      {
+        class: `dk-lark-message ${fromUser ? "from-user" : "from-bot"}`,
+        "data-dk-lark-target": `message:${index}`
+      },
+      [
+        makeAvatar(avatar, "dk-lark-message-avatar"),
+        h("div", { class: "dk-lark-message-body" }, [
+          h("div", { class: "dk-lark-message-meta" }, [
+            renderNameWithTag("span", "dk-lark-message-sender", name || "", tag),
+            h("time", { text: message.time || "" })
+          ]),
+          message.text ? h("div", { class: "dk-lark-bubble", text: displayText(message.text) }) : null,
+          message.card ? renderCard(controller, message.card) : null,
+          message.attachment ? h("div", { class: "dk-lark-attachment", text: message.attachment }) : null
+        ])
+      ]
+    );
+  }
+  function renderNameWithTag(tagName, className, name, tag) {
+    return h(tagName, { class: className }, [
+      h("span", { class: "dk-lark-name-text", text: name || "" }),
+      renderTag(tag)
+    ]);
+  }
+  function renderTag(tag) {
+    const normalized = normalizeTag(tag);
+    if (!normalized) return null;
+    return h("span", {
+      class: `dk-lark-name-tag tone-${token(normalized.tone || "neutral")}`,
+      text: normalized.text
+    });
+  }
+  function normalizeTag(tag) {
+    if (!tag) return null;
+    if (typeof tag === "string") return { text: tag };
+    const text = tag.text || tag.label || tag.name;
+    return text ? { ...tag, text } : null;
+  }
+  function renderCard(controller, card = {}) {
+    const blocks = normalizeCardBlocks(card);
+    const contentBlocks = blocks.filter((block) => block.type !== "actions");
+    const actionBlocks = blocks.filter((block) => block.type === "actions");
+    const className = [
+      "dk-lark-card-message",
+      `variant-${token(card.variant || "default")}`,
+      `tone-${token(card.tone || "neutral")}`,
+      `density-${token(card.density || "default")}`
+    ].join(" ");
+    const content = card.html || card.contentHtml ? [renderCardHtml(controller, card.html || card.contentHtml)] : contentBlocks.map((block) => renderCardBlock(controller, block));
+    const actions = actionBlocks.map((block) => renderCardBlock(controller, block));
+    return h("section", { class: className, "data-dk-lark-target": card.target }, [
+      renderCardHeader(card),
+      ...content,
+      ...actions
+    ]);
+  }
+  function renderCardHeader(card) {
+    const banner = normalizeCardBanner(card);
+    if (banner) return renderCardBanner(banner);
+    return h("div", { class: "dk-lark-card-head" }, [
+      card.icon ? h("span", { class: "dk-lark-card-icon", html: icon(card.icon) }) : null,
+      h("div", { class: "dk-lark-card-title-block" }, [
+        h("strong", { text: card.title || "\u5361\u7247" }),
+        card.subtitle ? h("span", { text: card.subtitle }) : null
+      ]),
+      card.badge ? h("em", { text: card.badge }) : null
+    ]);
+  }
+  function normalizeCardBanner(card = {}) {
+    if (!card.banner) return null;
+    const banner = typeof card.banner === "string" ? { title: card.banner } : card.banner;
+    return {
+      title: banner.title || card.title || "\u5361\u7247",
+      subtitle: banner.subtitle || card.subtitle || "",
+      icon: banner.icon || card.icon || "check",
+      tone: banner.tone || card.tone || "success"
+    };
+  }
+  function renderCardBanner(banner) {
+    return h("div", { class: `dk-lark-card-banner tone-${token(banner.tone || "success")}` }, [
+      h("span", { class: "dk-lark-card-banner-icon", html: icon(banner.icon || "check") }),
+      h("div", { class: "dk-lark-card-banner-copy" }, [
+        h("strong", { text: banner.title || "\u5361\u7247" }),
+        banner.subtitle ? h("span", { text: banner.subtitle }) : null
+      ])
+    ]);
+  }
+  function renderCardHtml(controller, value) {
+    return h("div", {
+      class: "dk-lark-card-custom",
+      html: String(value || ""),
+      onclick: (event) => clickCustomCardButton(controller, event)
+    });
+  }
+  function normalizeCardBlocks(card = {}) {
+    if (Array.isArray(card.blocks)) return card.blocks;
+    const blocks = [];
+    if (card.body) blocks.push({ type: "text", text: card.body });
+    if (Array.isArray(card.fields)) blocks.push({ type: "fields", items: card.fields });
+    if (Array.isArray(card.skills)) blocks.push({ type: "skill-grid", items: card.skills });
+    if (Array.isArray(card.actions)) blocks.push({ type: "actions", items: card.actions });
+    return blocks;
+  }
+  function renderCardBlock(controller, block = {}) {
+    const type = block.type || "text";
+    if (type === "text" || type === "markdown") {
+      return h("p", { class: "dk-lark-card-body", text: displayText(block.text || block.body) });
+    }
+    if (type === "fields") {
+      const fields = Array.isArray(block.items) ? block.items : [];
+      return h(
+        "dl",
+        { class: "dk-lark-card-fields" },
+        fields.map((field) => renderCardField(field))
+      );
+    }
+    if (type === "skill-grid" || type === "skills") {
+      const skills = Array.isArray(block.items) ? block.items : [];
+      return h(
+        "div",
+        { class: "dk-lark-skill-grid" },
+        skills.map((skill) => renderSkillCard(controller, skill))
+      );
+    }
+    if (type === "actions") {
+      const actions = Array.isArray(block.items) ? block.items : [];
+      return h(
+        "div",
+        { class: "dk-lark-card-actions" },
+        actions.map((action) => renderCardAction(controller, action))
+      );
+    }
+    if (type === "divider") return h("div", { class: "dk-lark-card-divider" });
+    return h("p", { class: "dk-lark-card-body", text: displayText(block.text || "") });
+  }
+  function renderCardField(field = {}) {
+    return h("div", { class: "dk-lark-card-field" }, [
+      h("dt", { text: field.label || "" }),
+      h("dd", { text: displayText(field.value) })
+    ]);
+  }
+  function renderSkillCard(controller, skill = {}) {
+    const installed = skill.status === "installed";
+    return h("article", { class: `dk-lark-skill-card${installed ? " installed" : ""}` }, [
+      h("div", { class: "dk-lark-skill-card-head" }, [
+        h("span", { html: icon(skill.icon || "docs") }),
+        h("strong", { text: skill.name || "Skill" })
+      ]),
+      h("p", { text: skill.description || "" }),
+      h("button", {
+        disabled: installed,
+        onclick: (event) => clickCardButton(controller, event, skill),
+        text: installed ? "\u5DF2\u5B89\u88C5" : skill.action || "\u5B89\u88C5"
+      })
+    ]);
+  }
+  function renderCardAction(controller, action = {}) {
+    const state = action.state || "";
+    return h("button", {
+      class: [action.primary ? "primary" : action.style || "", state ? `state-${token(state)}` : ""].filter(Boolean).join(" "),
+      disabled: action.disabled || state === "disabled",
+      onclick: (event) => clickCardButton(controller, event, action),
+      text: action.label || "\u786E\u8BA4"
+    });
+  }
+  function clickCustomCardButton(controller, event) {
+    const button = event.target.closest("button[data-dk-lark-action], button[data-dk-lark-advance]");
+    if (!button) return;
+    const dataset = button.dataset;
+    clickCardButton(
+      controller,
+      event,
+      {
+        advance: dataset.dkLarkAdvance !== "false",
+        instant: dataset.dkLarkInstant === "true",
+        pressDuration: dataset.dkLarkPressDuration
+      },
+      button
+    );
+  }
+  async function clickCardButton(controller, event, config = {}, targetButton = null) {
+    event.preventDefault();
+    event.stopPropagation();
+    const button = targetButton || event.currentTarget;
+    if (button.disabled) return;
+    button.classList.add("dk-lark-button-pressed");
+    await controller.sleep(Number(config.pressDuration) || 220);
+    if (config.advance === false) {
+      button.classList.remove("dk-lark-button-pressed");
+      return;
+    }
+    await controller.next({ instant: config.instant === true });
+  }
+  function token(value) {
+    return String(value || "default").trim().toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+  }
+  function avatarForMessage(message, context) {
+    if (message.avatar) return message.avatar;
+    if (context.fromUser) return context.account.avatar || textAvatar(context.name);
+    if (isBotMessage(message)) {
+      return { icon: "bot", seed: context.name || message.name || message.from };
+    }
+    return textAvatar(context.name);
+  }
+  function isBotMessage(message) {
+    return ["ai", "bot", "assistant"].includes(String(message.from || "").toLowerCase());
+  }
+  function textAvatar(name) {
+    return {
+      text: String(name || "?").trim().slice(0, 1) || "?",
+      seed: name
+    };
+  }
+  function renderComposer(controller) {
+    const active = controller.state.composer.trim().length > 0;
+    return h("footer", { class: "dk-lark-composer", "data-dk-lark-target": "composer" }, [
+      h("div", {
+        class: "dk-lark-composer-input",
+        text: controller.state.composer || "",
+        "data-placeholder": "\u8F93\u5165\u6D88\u606F"
+      }),
+      h("div", { class: "dk-lark-composer-tools" }, [
+        h("button", { title: "format", text: "Aa" }),
+        h("button", { title: "emoji", html: icon("emoji") }),
+        h("button", { title: "mention", text: "@" }),
+        h("button", { title: "cut", html: icon("cut") }),
+        h("button", { title: "add", html: icon("plus") }),
+        h("button", { title: "fullscreen", html: icon("expand") }),
+        h("button", {
+          class: active ? "dk-lark-send active" : "dk-lark-send",
+          title: "send",
+          html: icon("send")
+        })
+      ])
+    ]);
+  }
+  function renderControls(controller) {
+    const total = controller.state.script.length;
+    const current = Math.max(0, controller.state.stepIndex + 1);
+    return h("div", { class: "dk-lark-controls", onclick: (event) => event.stopPropagation() }, [
+      h("button", {
+        class: "dk-lark-control-prev",
+        disabled: controller.state.stepIndex < 0,
+        onclick: () => controller.prev(),
+        text: "\u4E0A\u4E00\u6B65"
+      }),
+      h("span", { text: total ? `${current}/${total}` : "0/0" }),
+      h("button", {
+        class: "dk-lark-control-next",
+        disabled: controller.state.stepIndex >= total - 1,
+        onclick: () => controller.next(),
+        text: "\u4E0B\u4E00\u6B65"
+      })
+    ]);
+  }
+  function markHighlighted(host, target) {
+    if (!target) return;
+    host.querySelectorAll(`[data-dk-lark-target="${target}"]`).forEach((element) => {
+      element.classList.add("dk-lark-highlight");
+    });
+  }
+  function markPressedButton(host, target) {
+    if (!target) return;
+    const config = typeof target === "string" ? { label: target } : target;
+    for (const button of host.querySelectorAll(".dk-lark-card-message button")) {
+      if (matchesPressedButton(button, config)) button.classList.add("dk-lark-button-pressed");
+    }
+  }
+  function matchesPressedButton(button, config = {}) {
+    const id = String(config.id || config.target || "").trim();
+    const label = String(config.label || "").trim();
+    return id && (button.dataset.dkLarkButton === id || button.dataset.dkLarkId === id || button.dataset.dkLarkAction === id || button.getAttribute("data-dk-lark-target") === id) || label && button.textContent.trim() === label;
+  }
+  function scrollMessages(host) {
+    requestAnimationFrame(() => {
+      const messages = host.querySelector(".dk-lark-messages");
+      if (messages) messages.scrollTop = messages.scrollHeight;
+    });
+  }
+
+  // plugins/lark-simulator/src/styles/base.js
+  var larkBaseStyles = `
+  dk-lark-simulator {
+    --dk-lark-window: #ffffff;
+    --dk-lark-rail: #eef3fb;
+    --dk-lark-sidebar: #f7f9fc;
+    --dk-lark-main: #ffffff;
+    --dk-lark-card: #f1f3f6;
+    --dk-lark-border: #dfe4eb;
+    --dk-lark-divider: #edf0f5;
+    --dk-lark-hover: #eef4ff;
+    --dk-lark-selected: #e6f0ff;
+    --dk-lark-accent: #3370ff;
+    --dk-lark-text: #1f2329;
+    --dk-lark-muted: #646a73;
+    --dk-lark-faint: #8f959e;
+    --dk-lark-bubble: #eff1f4;
+    --dk-lark-self-bubble: #e9efff;
+    --dk-lark-input: #ffffff;
+    --dk-lark-radius: 10px;
+    container-type: inline-size;
+    position: relative;
+    z-index: 1;
+    display: block;
+    flex: 1 1 auto;
+    align-self: stretch;
+    width: 100%;
+    min-height: 0;
+    color: var(--dk-lark-text);
+    font-family:
+      "PingFang SC",
+      "Microsoft YaHei UI",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      sans-serif;
+  }
+
+  dk-lark-simulator[appearance="dark"] {
+    --dk-lark-window: #1f1f1f;
+    --dk-lark-rail: #20242b;
+    --dk-lark-sidebar: #191b20;
+    --dk-lark-main: #1f1f1f;
+    --dk-lark-card: #2a2c31;
+    --dk-lark-border: rgba(255, 255, 255, 0.08);
+    --dk-lark-divider: rgba(255, 255, 255, 0.055);
+    --dk-lark-hover: rgba(255, 255, 255, 0.06);
+    --dk-lark-selected: rgba(51, 112, 255, 0.17);
+    --dk-lark-text: #e8e8e8;
+    --dk-lark-muted: #a6abb3;
+    --dk-lark-faint: #737982;
+    --dk-lark-bubble: #2f3137;
+    --dk-lark-self-bubble: #3a3f4e;
+    --dk-lark-input: #24262b;
+  }
+
+  dk-lark-simulator *,
+  dk-lark-simulator *::before,
+  dk-lark-simulator *::after {
+    box-sizing: border-box;
+  }
+
+  dk-lark-simulator button {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+
+  .dk-lark-window {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-height: 520px;
+    overflow: hidden;
+    border: 1px solid var(--dk-lark-border);
+    border-radius: var(--dk-lark-radius);
+    background: var(--dk-lark-window);
+    box-shadow: 0 22px 66px -28px rgba(24, 31, 44, 0.38);
+  }
+
+  .dk-lark-shell {
+    height: 100%;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 66px minmax(250px, 294px) minmax(0, 1fr);
+  }
+
+  .dk-lark-avatar,
+  .dk-lark-account-avatar,
+  .dk-lark-nav-avatar,
+  .dk-lark-chat-avatar,
+  .dk-lark-header-avatar,
+  .dk-lark-message-avatar {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    overflow: hidden;
+    color: white;
+    font-weight: 700;
+    letter-spacing: 0;
+  }
+
+  .dk-lark-chat-avatar,
+  .dk-lark-message-avatar {
+    width: 38px;
+    height: 38px;
+    border-radius: 50%;
+    font-size: 13px;
+  }
+
+  .dk-lark-account-avatar,
+  .dk-lark-nav-avatar,
+  .dk-lark-header-avatar {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    font-size: 12px;
+  }
+
+  .dk-lark-account-avatar svg,
+  .dk-lark-nav-avatar svg,
+  .dk-lark-chat-avatar svg,
+  .dk-lark-header-avatar svg,
+  .dk-lark-message-avatar svg,
+  .dk-lark-icon-button svg,
+  .dk-lark-header-actions svg,
+  .dk-lark-composer button svg,
+  .dk-lark-rail-round svg,
+  .dk-lark-nav-item svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .dk-lark-highlight {
+    outline: 2px solid rgba(255, 166, 0, 0.95);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px rgba(255, 166, 0, 0.16);
+  }
+
+  .dk-lark-controls {
+    position: absolute;
+    right: 22px;
+    bottom: 56px;
+    z-index: 5;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px;
+    border: 1px solid var(--dk-lark-border);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--dk-lark-input) 90%, transparent);
+    box-shadow: 0 8px 24px rgba(31, 35, 41, 0.14);
+    backdrop-filter: blur(10px);
+  }
+
+  .dk-lark-controls button {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    color: var(--dk-lark-accent);
+    font-size: 12px;
+    font-weight: 700;
+  }
+
+  .dk-lark-controls button:disabled {
+    color: var(--dk-lark-faint);
+    opacity: 0.55;
+  }
+
+  .dk-lark-controls span {
+    min-width: 34px;
+    color: var(--dk-lark-muted);
+    font-size: 12px;
+    text-align: center;
+  }
+`;
+
+  // plugins/lark-simulator/src/styles/chat.js
+  var larkChatStyles = `
+  .dk-lark-main {
+    --dk-lark-composer-box-height: 48px;
+    --dk-lark-composer-dock-height: 68px;
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto auto auto minmax(0, 1fr) var(--dk-lark-composer-dock-height);
+    background: var(--dk-lark-main);
+  }
+
+  .dk-lark-chat-header {
+    grid-row: 1;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    min-height: 54px;
+    padding: 8px 18px 6px;
+    border-bottom: 1px solid var(--dk-lark-divider);
+  }
+
+  .dk-lark-header-title {
+    font-size: 15px;
+    line-height: 1.25;
+  }
+
+  .dk-lark-header-subtitle {
+    margin-top: 2px;
+    font-size: 11px;
+  }
+
+  .dk-lark-header-actions {
+    display: flex;
+    gap: 2px;
+    align-items: center;
+  }
+
+  .dk-lark-room-tabs {
+    grid-row: 2;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 32px;
+    padding: 0 18px;
+    border-bottom: 1px solid var(--dk-lark-divider);
+    background: var(--dk-lark-main);
+  }
+
+  .dk-lark-room-tabs button {
+    height: 28px;
+    display: inline-flex;
+    align-items: center;
+    padding: 0 8px;
+    border-radius: 6px;
+    color: var(--dk-lark-muted);
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  .dk-lark-room-tabs button.active {
+    background: #e8f1ff;
+    color: var(--dk-lark-accent);
+  }
+
+  dk-lark-simulator[appearance="dark"] .dk-lark-room-tabs button.active {
+    background: rgba(51, 112, 255, 0.16);
+  }
+
+  .dk-lark-tab-add svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .dk-lark-announcement,
+  .dk-lark-banner {
+    grid-row: 3;
+    align-self: start;
+    position: relative;
+    display: grid;
+    gap: 4px;
+    margin: 8px 16px 0;
+    padding: 10px 44px 10px 12px;
+    border: 1px solid var(--dk-lark-border);
+    border-radius: 8px;
+    background: var(--dk-lark-card);
+    color: var(--dk-lark-text);
+  }
+
+  .dk-lark-announcement-author {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    color: var(--dk-lark-muted);
+    font-size: 12px;
+  }
+
+  .dk-lark-announcement-author strong {
+    color: var(--dk-lark-text);
+    font-weight: 700;
+  }
+
+  .dk-lark-announcement-body {
+    color: var(--dk-lark-accent);
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.52;
+    white-space: pre-wrap;
+  }
+
+  .dk-lark-announcement-close {
+    position: absolute;
+    top: 8px;
+    right: 10px;
+    color: var(--dk-lark-muted);
+    font-size: 20px;
+    line-height: 1;
+  }
+
+  .dk-lark-messages {
+    grid-row: 4;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    overflow: auto;
+    padding: 34px clamp(18px, 3.2cqw, 58px) 24px;
+  }
+
+  .dk-lark-divider {
+    display: grid;
+    grid-template-columns: 1fr max-content 1fr;
+    gap: 14px;
+    align-items: center;
+    color: var(--dk-lark-accent);
+    font-size: 12px;
+    font-weight: 650;
+  }
+
+  .dk-lark-divider::before,
+  .dk-lark-divider::after {
+    content: "";
+    height: 1px;
+    background: var(--dk-lark-accent);
+  }
+
+  .dk-lark-message {
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: 10px;
+    align-items: start;
+    max-width: min(74ch, 76%);
+  }
+
+  .dk-lark-message.from-user {
+    align-self: end;
+    grid-template-columns: minmax(0, 1fr) 38px;
+  }
+
+  .dk-lark-message.from-user .dk-lark-message-avatar {
+    grid-column: 2;
+  }
+
+  .dk-lark-message.from-user .dk-lark-message-body {
+    grid-row: 1;
+    text-align: right;
+  }
+
+  .dk-lark-message-meta {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 5px;
+  }
+
+  .dk-lark-message-sender {
+    min-width: 0;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  .dk-lark-message.from-user .dk-lark-message-meta {
+    justify-content: flex-end;
+  }
+
+  .dk-lark-bubble {
+    display: inline-block;
+    max-width: 100%;
+    padding: 9px 12px;
+    border-radius: 7px;
+    background: var(--dk-lark-bubble);
+    color: var(--dk-lark-text);
+    font-size: 13px;
+    line-height: 1.48;
+    overflow-wrap: anywhere;
+    text-align: left;
+    white-space: pre-wrap;
+  }
+
+  .dk-lark-message.from-user .dk-lark-bubble {
+    background: var(--dk-lark-self-bubble);
+  }
+
+  .dk-lark-attachment {
+    width: max-content;
+    max-width: 100%;
+    margin-top: 7px;
+    padding: 7px 9px;
+    border: 1px solid var(--dk-lark-border);
+    border-radius: 7px;
+    background: var(--dk-lark-card);
+    color: var(--dk-lark-muted);
+    font-size: 12px;
+  }
+
+  .dk-lark-card-message {
+    width: min(430px, 100%);
+    display: grid;
+    gap: 10px;
+    margin-top: 7px;
+    padding: 12px;
+    border: 1px solid var(--dk-lark-border);
+    border-radius: 8px;
+    background: var(--dk-lark-input);
+    box-shadow: 0 8px 24px rgba(31, 35, 41, 0.08);
+    text-align: left;
+  }
+
+  .dk-lark-card-message:has(.dk-lark-card-banner) {
+    gap: 0;
+    overflow: hidden;
+    padding: 0;
+  }
+
+  .dk-lark-card-message.variant-compact {
+    width: min(360px, 100%);
+  }
+
+  .dk-lark-card-message.variant-wide {
+    width: min(560px, 100%);
+  }
+
+  .dk-lark-card-message.density-compact {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .dk-lark-card-message.tone-success {
+    border-color: rgba(18, 184, 129, 0.42);
+  }
+
+  .dk-lark-card-message.tone-warning {
+    border-color: rgba(245, 184, 64, 0.54);
+  }
+
+  .dk-lark-card-banner {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+    padding: 12px 14px 14px;
+    background: linear-gradient(90deg, #dff5d9, #f0fbef);
+    color: #1d6f37;
+  }
+
+  .dk-lark-card-banner.tone-neutral {
+    background: linear-gradient(90deg, #e8f1ff, #f5f8ff);
+    color: var(--dk-lark-accent);
+  }
+
+  .dk-lark-card-banner.tone-warning {
+    background: linear-gradient(90deg, #fff2cf, #fff8e6);
+    color: #a05a00;
+  }
+
+  .dk-lark-card-banner-icon {
+    width: 16px;
+    height: 16px;
+    display: inline-flex;
+    align-items: center;
+    margin-top: 1px;
+  }
+
+  .dk-lark-card-banner-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .dk-lark-card-banner-copy {
+    min-width: 0;
+    display: grid;
+    gap: 4px;
+  }
+
+  .dk-lark-card-banner-copy strong {
+    overflow: hidden;
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dk-lark-card-banner-copy span {
+    font-size: 12px;
+    line-height: 1.35;
+  }
+
+  .dk-lark-card-message:has(.dk-lark-card-banner) .dk-lark-card-custom,
+  .dk-lark-card-message:has(.dk-lark-card-banner) .dk-lark-card-body,
+  .dk-lark-card-message:has(.dk-lark-card-banner) .dk-lark-card-fields,
+  .dk-lark-card-message:has(.dk-lark-card-banner) .dk-lark-skill-grid,
+  .dk-lark-card-message:has(.dk-lark-card-banner) .dk-lark-card-actions {
+    margin: 12px;
+  }
+
+  .dk-lark-card-message:has(.dk-lark-card-banner) .dk-lark-card-custom + .dk-lark-card-actions {
+    margin-top: 0;
+  }
+
+  .dk-lark-card-head {
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr) auto;
+    gap: 9px;
+    align-items: center;
+  }
+
+  .dk-lark-card-icon {
+    width: 28px;
+    height: 28px;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    background: #e8f1ff;
+    color: var(--dk-lark-accent);
+  }
+
+  .dk-lark-card-icon svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .dk-lark-card-title-block {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+
+  .dk-lark-card-title-block strong {
+    overflow: hidden;
+    color: var(--dk-lark-text);
+    font-size: 13px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dk-lark-card-title-block span,
+  .dk-lark-card-head em,
+  .dk-lark-card-body,
+  .dk-lark-card-field dt,
+  .dk-lark-skill-card p {
+    color: var(--dk-lark-muted);
+    font-size: 12px;
+  }
+
+  .dk-lark-card-head em {
+    padding: 2px 6px;
+    border-radius: 999px;
+    background: #eef4ff;
+    color: var(--dk-lark-accent);
+    font-style: normal;
+    font-weight: 700;
+  }
+
+  .dk-lark-card-body {
+    margin: 0;
+    line-height: 1.45;
+    white-space: pre-wrap;
+  }
+
+  .dk-lark-card-custom {
+    min-width: 0;
+    color: var(--dk-lark-text);
+    font-size: 12px;
+    line-height: 1.45;
+  }
+
+  .dk-lark-card-custom * {
+    max-width: 100%;
+  }
+
+  .dk-lark-card-divider {
+    height: 1px;
+    background: var(--dk-lark-divider);
+  }
+
+  .dk-lark-card-fields {
+    display: grid;
+    gap: 7px;
+    margin: 0;
+  }
+
+  .dk-lark-card-field {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .dk-lark-card-field dt,
+  .dk-lark-card-field dd {
+    margin: 0;
+  }
+
+  .dk-lark-card-field dd {
+    color: var(--dk-lark-text);
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+  }
+
+  .dk-lark-skill-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .dk-lark-skill-card {
+    min-width: 0;
+    display: grid;
+    gap: 7px;
+    padding: 9px;
+    border: 1px solid var(--dk-lark-border);
+    border-radius: 7px;
+    background: var(--dk-lark-card);
+  }
+
+  .dk-lark-skill-card.installed {
+    border-color: rgba(51, 112, 255, 0.5);
+    background: #eef4ff;
+  }
+
+  .dk-lark-skill-card-head {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .dk-lark-skill-card-head svg {
+    width: 14px;
+    height: 14px;
+    color: var(--dk-lark-accent);
+  }
+
+  .dk-lark-skill-card-head strong {
+    overflow: hidden;
+    color: var(--dk-lark-text);
+    font-size: 12px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dk-lark-skill-card p {
+    margin: 0;
+    line-height: 1.38;
+  }
+
+  .dk-lark-skill-card button,
+  .dk-lark-card-actions button,
+  .dk-lark-card-custom button {
+    width: max-content;
+    height: 26px;
+    padding: 0 9px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: var(--dk-lark-input);
+    color: var(--dk-lark-accent);
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition:
+      background 140ms ease,
+      border-color 140ms ease,
+      box-shadow 140ms ease,
+      color 140ms ease,
+      transform 140ms ease;
+  }
+
+  .dk-lark-skill-card button:hover,
+  .dk-lark-card-actions button:hover,
+  .dk-lark-card-custom button:hover {
+    border-color: rgba(51, 112, 255, 0.45);
+    background: #eef4ff;
+  }
+
+  .dk-lark-skill-card button:focus-visible,
+  .dk-lark-card-actions button:focus-visible,
+  .dk-lark-card-custom button:focus-visible,
+  .dk-lark-skill-card button.dk-lark-button-pressed,
+  .dk-lark-card-actions button.dk-lark-button-pressed,
+  .dk-lark-card-custom button.dk-lark-button-pressed {
+    border-color: var(--dk-lark-accent);
+    box-shadow: 0 0 0 3px rgba(51, 112, 255, 0.18);
+    transform: translateY(-1px);
+  }
+
+  .dk-lark-skill-card button:disabled,
+  .dk-lark-card-actions button:disabled,
+  .dk-lark-card-custom button:disabled {
+    cursor: default;
+    border-color: transparent;
+    color: var(--dk-lark-muted);
+    opacity: 0.72;
+    transform: none;
+    box-shadow: none;
+  }
+
+  .dk-lark-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .dk-lark-card-actions button.primary,
+  .dk-lark-card-custom button.primary {
+    background: var(--dk-lark-accent);
+    color: white;
+  }
+
+  .dk-lark-card-actions button.primary.dk-lark-button-pressed,
+  .dk-lark-card-custom button.primary.dk-lark-button-pressed {
+    background: #1d5cff;
+  }
+
+  .dk-lark-card-actions button.danger,
+  .dk-lark-card-custom button.danger {
+    color: #d92d20;
+  }
+
+  .dk-lark-card-actions button.state-selected,
+  .dk-lark-skill-card button.state-selected {
+    border-color: var(--dk-lark-accent);
+    background: #eef4ff;
+  }
+
+  .dk-lark-composer {
+    grid-row: 5;
+    align-self: end;
+    justify-self: stretch;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    block-size: var(--dk-lark-composer-box-height);
+    min-block-size: var(--dk-lark-composer-box-height);
+    max-block-size: var(--dk-lark-composer-box-height);
+    margin: 0 20px 12px;
+    padding: 7px 8px 7px 14px;
+    border: 1px solid var(--dk-lark-border);
+    border-radius: 8px;
+    background: var(--dk-lark-input);
+    box-shadow:
+      0 10px 30px rgba(31, 35, 41, 0.08),
+      0 1px 2px rgba(31, 35, 41, 0.08);
+    overflow: hidden;
+  }
+
+  .dk-lark-composer-input {
+    block-size: 30px;
+    min-block-size: 30px;
+    max-block-size: 30px;
+    display: flex;
+    align-items: center;
+    overflow: hidden auto;
+    color: var(--dk-lark-text);
+    font-size: 13px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+  }
+
+  .dk-lark-composer-input:empty::before {
+    content: attr(data-placeholder);
+    color: var(--dk-lark-faint);
+  }
+
+  .dk-lark-composer-tools {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 1px;
+    align-items: center;
+    overflow: hidden;
+  }
+
+  .dk-lark-composer button {
+    width: 27px;
+    height: 27px;
+    color: var(--dk-lark-muted);
+    font-size: 13px;
+  }
+
+  .dk-lark-composer .dk-lark-send {
+    margin-left: 4px;
+    background: #e7f0ff;
+    color: var(--dk-lark-accent);
+  }
+
+  .dk-lark-composer .dk-lark-send.active {
+    background: var(--dk-lark-accent);
+    color: white;
+  }
+`;
+
+  // plugins/lark-simulator/src/styles/chrome.js
+  var larkChromeStyles = `
+  .dk-lark-rail {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 8px 12px;
+    border-right: 1px solid var(--dk-lark-border);
+    background: var(--dk-lark-rail);
+  }
+
+  .dk-lark-traffic {
+    display: flex;
+    gap: 6px;
+    align-self: flex-start;
+    margin-left: 0;
+    margin-bottom: 4px;
+  }
+
+  .dk-lark-traffic span {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    background: #8f959e;
+  }
+
+  .dk-lark-traffic .red { background: #ff5f56; }
+  .dk-lark-traffic .yellow { background: #ffbd2e; }
+  .dk-lark-traffic .green { background: #27c93f; }
+
+  .dk-lark-account,
+  .dk-lark-rail-round {
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    color: var(--dk-lark-muted);
+  }
+
+  .dk-lark-account-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .dk-lark-rail-round {
+    background: var(--dk-lark-input);
+    box-shadow: 0 1px 2px rgba(31, 35, 41, 0.08);
+  }
+
+  .dk-lark-account:hover,
+  .dk-lark-rail-round:hover,
+  .dk-lark-nav-item:hover,
+  .dk-lark-header-actions button:hover,
+  .dk-lark-composer button:hover {
+    background: var(--dk-lark-hover);
+  }
+
+  .dk-lark-nav {
+    width: 100%;
+    min-height: 0;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 3px;
+    align-items: stretch;
+    padding-top: 2px;
+  }
+
+  .dk-lark-nav-item {
+    position: relative;
+    display: grid;
+    gap: 3px;
+    justify-items: center;
+    min-height: 46px;
+    padding: 5px 3px;
+    border-radius: 9px;
+    color: var(--dk-lark-muted);
+    font-size: 10px;
+    line-height: 1;
+  }
+
+  .dk-lark-nav-item.active {
+    background: var(--dk-lark-input);
+    color: var(--dk-lark-accent);
+    box-shadow: 0 1px 2px rgba(31, 35, 41, 0.08);
+  }
+
+  .dk-lark-nav-badge {
+    position: absolute;
+    top: 2px;
+    right: 7px;
+    min-width: 14px;
+    height: 14px;
+    display: grid;
+    place-items: center;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: #f54a45;
+    color: white;
+    font-size: 9px;
+    font-weight: 700;
+  }
+
+  .dk-lark-icon-button,
+  .dk-lark-header-actions button,
+  .dk-lark-composer button {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    border-radius: 7px;
+    color: var(--dk-lark-muted);
+  }
+`;
+
+  // plugins/lark-simulator/src/styles/layout.js
+  var larkLayoutStyles = `
+  .dk-lark-sidebar {
+    min-width: 0;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto 1fr;
+    border-right: 1px solid var(--dk-lark-border);
+    background: var(--dk-lark-sidebar);
+  }
+
+  .dk-lark-sidebar-header {
+    padding: 12px 8px 8px;
+    border-bottom: 1px solid var(--dk-lark-divider);
+  }
+
+  .dk-lark-sidebar-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 2px 10px;
+    color: var(--dk-lark-text);
+    font-size: 15px;
+    font-weight: 700;
+  }
+
+  .dk-lark-sidebar-menu {
+    display: inline-flex;
+    color: var(--dk-lark-muted);
+  }
+
+  .dk-lark-workspaces {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 6px;
+    align-items: start;
+  }
+
+  .dk-lark-workspace {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 4px;
+    min-width: 0;
+    color: var(--dk-lark-muted);
+    font-size: 10px;
+  }
+
+  .dk-lark-workspace span {
+    width: 34px;
+    height: 34px;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid rgba(31, 35, 41, 0.1);
+    border-radius: 50%;
+    color: white;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .dk-lark-workspace em {
+    position: absolute;
+    top: -4px;
+    right: 6px;
+    min-width: 15px;
+    height: 15px;
+    display: grid;
+    place-items: center;
+    border: 1px solid var(--dk-lark-sidebar);
+    border-radius: 999px;
+    background: #f54a45;
+    color: white;
+    font-size: 9px;
+    font-style: normal;
+    font-weight: 700;
+  }
+
+  .dk-lark-chat-list {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .dk-lark-chat-items {
+    height: 100%;
+    min-height: 0;
+    overflow: auto;
+    padding: 7px 6px 12px;
+  }
+
+  .dk-lark-chat-item {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr);
+    gap: 9px;
+    align-items: center;
+    min-height: 58px;
+    margin: 1px 0;
+    padding: 7px 8px;
+    border-radius: 7px;
+    text-align: left;
+    transition:
+      background 180ms ease,
+      box-shadow 180ms ease;
+  }
+
+  .dk-lark-chat-item:hover {
+    background: var(--dk-lark-hover);
+  }
+
+  .dk-lark-chat-item.active {
+    background: var(--dk-lark-selected);
+  }
+
+  .dk-lark-chat-item.dk-lark-highlight {
+    outline: 0;
+    background: #fff1c2;
+    box-shadow: inset 0 0 0 1px rgba(245, 184, 64, 0.42);
+  }
+
+  dk-lark-simulator[appearance="dark"] .dk-lark-chat-item.dk-lark-highlight {
+    background: rgba(245, 184, 64, 0.2);
+  }
+
+  .dk-lark-chat-meta,
+  .dk-lark-header-text,
+  .dk-lark-message-body {
+    min-width: 0;
+  }
+
+  .dk-lark-chat-row {
+    display: flex;
+    gap: 8px;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+
+  .dk-lark-chat-name,
+  .dk-lark-header-title {
+    min-width: 0;
+    display: inline-flex;
+    gap: 6px;
+    align-items: center;
+    overflow: hidden;
+    color: var(--dk-lark-text);
+    font-weight: 700;
+  }
+
+  .dk-lark-chat-name {
+    font-size: 13px;
+  }
+
+  .dk-lark-name-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .dk-lark-name-tag {
+    height: 16px;
+    display: inline-flex;
+    flex: 0 0 auto;
+    align-items: center;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: #e8f1ff;
+    color: var(--dk-lark-accent);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+  }
+
+  .dk-lark-name-tag.tone-success {
+    background: #e8f8f0;
+    color: #0f8f63;
+  }
+
+  .dk-lark-name-tag.tone-warning {
+    background: #fff4dc;
+    color: #b87500;
+  }
+
+  dk-lark-simulator[appearance="dark"] .dk-lark-name-tag {
+    background: rgba(51, 112, 255, 0.18);
+  }
+
+  .dk-lark-chat-time,
+  .dk-lark-chat-preview,
+  .dk-lark-header-subtitle,
+  .dk-lark-message-meta,
+  .dk-lark-banner span {
+    color: var(--dk-lark-muted);
+    font-size: 12px;
+  }
+
+  .dk-lark-chat-preview {
+    display: block;
+    overflow: hidden;
+    margin-top: 3px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+`;
+
+  // plugins/lark-simulator/src/styles/responsive.js
+  var larkResponsiveStyles = `
+  dk-lark-simulator[device="mobile"] .dk-lark-window {
+    min-height: 640px;
+    border-radius: 20px;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-rail,
+  dk-lark-simulator[device="mobile"] .dk-lark-sidebar {
+    display: none;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-chat-header {
+    min-height: 52px;
+    padding-inline: 12px;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-main {
+    --dk-lark-composer-box-height: 82px;
+    --dk-lark-composer-dock-height: 100px;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-header-subtitle {
+    display: none;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-room-tabs {
+    padding-inline: 10px;
+    overflow-x: auto;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-announcement {
+    margin-inline: 10px;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-messages {
+    padding: 22px 12px 18px;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-message {
+    max-width: 92%;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-skill-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-composer {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 30px 28px;
+    gap: 6px;
+    align-content: center;
+    margin: 0 10px 10px;
+    padding: 8px 10px;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-composer-input {
+    block-size: 30px;
+    min-block-size: 30px;
+    max-block-size: 30px;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-composer-tools {
+    justify-content: flex-end;
+  }
+
+  dk-lark-simulator[device="mobile"] .dk-lark-controls {
+    right: 14px;
+    bottom: 86px;
+  }
+
+  @container (max-width: 760px) {
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-window {
+      min-height: 620px;
+      border-radius: 20px;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-rail,
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-sidebar {
+      display: none;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-chat-header {
+      min-height: 52px;
+      padding-inline: 12px;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-main {
+      --dk-lark-composer-box-height: 82px;
+      --dk-lark-composer-dock-height: 100px;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-header-subtitle {
+      display: none;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-room-tabs {
+      padding-inline: 10px;
+      overflow-x: auto;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-announcement {
+      margin-inline: 10px;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-messages {
+      padding: 22px 12px 18px;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-message {
+      max-width: 92%;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-skill-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-composer {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: 30px 28px;
+      gap: 6px;
+      align-content: center;
+      margin: 0 10px 10px;
+      padding: 8px 10px;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-composer-input {
+      block-size: 30px;
+      min-block-size: 30px;
+      max-block-size: 30px;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-composer-tools {
+      justify-content: flex-end;
+    }
+
+    dk-lark-simulator:not([device="desktop"]) .dk-lark-controls {
+      right: 14px;
+      bottom: 86px;
+    }
+  }
+`;
+
+  // plugins/lark-simulator/src/styles/index.js
+  var larkSimulatorStyles = [
+    larkBaseStyles,
+    larkChromeStyles,
+    larkLayoutStyles,
+    larkChatStyles,
+    larkResponsiveStyles
+  ].join("\n");
+
+  // plugins/lark-simulator/src/lark-simulator.js
+  var DKLarkSimulator = class extends HTMLElement {
+    static get observedAttributes() {
+      return ["step"];
+    }
+    connectedCallback() {
+      if (this._dkLarkInitQueued) return;
+      this._dkLarkInitQueued = true;
+      setTimeout(() => {
+        this._dkLarkInitQueued = false;
+        if (this.isConnected) this.init();
+      }, 0);
+    }
+    init() {
+      if (this._dkLarkReady) return;
+      this._dkLarkReady = true;
+      this.host = this;
+      this.scenario = readScenario(this);
+      this.state = createRuntimeState(this.scenario);
+      this.render();
+      if (this.hasAttribute("step")) this.gotoStep(this.getAttribute("step"), { instant: true });
+      if (this.hasAttribute("autoplay")) this.play();
+    }
+    attributeChangedCallback(name, oldValue, value) {
+      if (!this._dkLarkReady || oldValue === value) return;
+      if (name === "step") this.gotoStep(value, { instant: true });
+    }
+    render() {
+      renderSimulator(this);
+    }
+    async gotoStep(step, options = {}) {
+      const index = clampStep(this.state.script, step);
+      await runScriptToStep(this, index, { instant: options.instant !== false });
+    }
+    async next(options = {}) {
+      const target = clampStep(this.state.script, this.state.stepIndex + 1);
+      if (target <= this.state.stepIndex) return;
+      this.state.stepIndex = target;
+      await runStep(this, this.state.script[target], { instant: Boolean(options.instant) });
+      this.render();
+    }
+    async prev() {
+      await this.gotoStep(Math.max(0, this.state.stepIndex - 1), { instant: true });
+    }
+    async restart() {
+      this.state = createRuntimeState(this.scenario);
+      this.render();
+    }
+    async play() {
+      while (this.state.stepIndex < this.state.script.length - 1) {
+        await this.next();
+      }
+    }
+    async highlight(target, duration = 900, fast = false) {
+      this.state.highlight = String(target || "");
+      this.render();
+      if (!fast && duration !== false) await this.sleep(Number(duration) || 900);
+      this.state.highlight = null;
+      this.render();
+    }
+    sleep(ms) {
+      return new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
+    }
+  };
+  var larkSimulatorSchema = {
+    "dk-lark-simulator": {
+      description: "Scripted Lark-style UI simulator. Authors provide JSON state and action scripts; runtime owns responsive desktop/mobile rendering.",
+      attributes: {
+        device: ["auto", "desktop", "mobile"],
+        appearance: ["auto", "light", "dark"],
+        step: "integer",
+        autoplay: "boolean"
+      },
+      children: ["json"]
+    }
+  };
+  function clampStep(script, value) {
+    if (!script.length) return -1;
+    return Math.max(0, Math.min(script.length - 1, Number(value) || 0));
+  }
+
+  // plugins/lark-simulator/src/index.js
+  var selectableTargets = [
+    "dk-lark-simulator",
+    "dk-lark-simulator .dk-lark-rail",
+    "dk-lark-simulator .dk-lark-account",
+    "dk-lark-simulator .dk-lark-nav-item",
+    "dk-lark-simulator .dk-lark-sidebar",
+    "dk-lark-simulator .dk-lark-workspace",
+    "dk-lark-simulator .dk-lark-chat-item",
+    "dk-lark-simulator .dk-lark-chat-header",
+    "dk-lark-simulator .dk-lark-room-tabs",
+    "dk-lark-simulator .dk-lark-announcement",
+    "dk-lark-simulator .dk-lark-banner",
+    "dk-lark-simulator .dk-lark-messages",
+    "dk-lark-simulator .dk-lark-message",
+    "dk-lark-simulator .dk-lark-bubble",
+    "dk-lark-simulator .dk-lark-card-message",
+    "dk-lark-simulator .dk-lark-card-custom *",
+    "dk-lark-simulator .dk-lark-attachment",
+    "dk-lark-simulator .dk-lark-composer"
+  ];
+  function createLarkSimulatorPlugin(version) {
+    return {
+      name: "lark-simulator",
+      version,
+      kind: "component",
+      elements: {
+        "dk-lark-simulator": DKLarkSimulator
+      },
+      selectable: selectableTargets,
+      styles: {
+        id: "simulator",
+        css: larkSimulatorStyles
+      },
+      schema: {
+        elements: larkSimulatorSchema
+      },
+      meta: {
+        templates: ["lark-chat-script"],
+        actions: [
+          "account",
+          "focus",
+          "chat",
+          "createChat",
+          "createBot",
+          "msg",
+          "type",
+          "send",
+          "reply",
+          "pressButton",
+          "clickButton",
+          "banner",
+          "highlight",
+          "wait"
+        ]
+      }
+    };
+  }
+
   // plugins/theme-paper-ink/src/index.js
   var paperInkThemeStyles = `
   dk-deck[theme="paper-ink"] {
@@ -1267,7 +3554,13 @@
   var pluginRegistry = createPluginRegistry(
     {},
     {
-      officialPluginNames: ["core", "theme:terminal-green", "theme:paper-ink", "diagram-basic"]
+      officialPluginNames: [
+        "core",
+        "theme:terminal-green",
+        "theme:paper-ink",
+        "diagram-basic",
+        "lark-simulator"
+      ]
     }
   );
   function isDebugEnabled() {
@@ -3283,6 +5576,7 @@
     }
   });
   pluginRegistry.registerBuiltInPlugin(createDiagramBasicPlugin(DECKNOW_VERSION));
+  pluginRegistry.registerBuiltInPlugin(createLarkSimulatorPlugin(DECKNOW_VERSION));
   function plainElementClass() {
     return class extends HTMLElement {
     };

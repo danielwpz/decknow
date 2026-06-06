@@ -9,13 +9,13 @@ const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, "elements.v0.js
 describe("element schema manifest", () => {
   it("documents built-in flow and pyramid diagram elements", () => {
     expect(manifest.elements["dk-slide"].children).toEqual(
-      expect.arrayContaining(["dk-flow", "dk-pyramid"])
+      expect.arrayContaining(["dk-flow", "dk-pyramid", "dk-lark-simulator"])
     );
     expect(manifest.elements["dk-region"].children).toEqual(
-      expect.arrayContaining(["dk-flow", "dk-pyramid"])
+      expect.arrayContaining(["dk-flow", "dk-pyramid", "dk-lark-simulator"])
     );
     expect(manifest.elements["dk-stack"].children).toEqual(
-      expect.arrayContaining(["dk-flow", "dk-pyramid"])
+      expect.arrayContaining(["dk-flow", "dk-pyramid", "dk-lark-simulator"])
     );
 
     expect(manifest.elements["dk-flow"]).toMatchObject({
@@ -34,11 +34,19 @@ describe("element schema manifest", () => {
       },
       children: ["dk-pyramid-level"],
     });
+    expect(manifest.elements["dk-lark-simulator"]).toMatchObject({
+      attributes: {
+        device: ["auto", "desktop", "mobile"],
+        appearance: ["auto", "light", "dark"],
+        autoplay: "boolean",
+      },
+      children: ["json"],
+    });
   });
 
   it("keeps child references resolvable or explicitly virtual", () => {
     const knownElements = new Set(Object.keys(manifest.elements));
-    const virtualChildren = new Set(["flow", "raw-html"]);
+    const virtualChildren = new Set(["flow", "raw-html", "json"]);
 
     for (const [name, definition] of Object.entries(manifest.elements)) {
       for (const child of definition.children || []) {

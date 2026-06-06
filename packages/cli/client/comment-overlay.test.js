@@ -110,14 +110,49 @@ describe("comment overlay client", () => {
       "Submitted 1 new comment (round 1)."
     );
   });
+
+  it("can target lark simulator internals instead of only the simulator host", async () => {
+    const { document, window } = installOverlay(
+      `
+        <dk-deck>
+          <dk-slide data-active="true">
+            <dk-lark-simulator>
+              <section class="dk-lark-message">
+                <div class="dk-lark-bubble"><span id="bubble-text">Market update</span></div>
+              </section>
+            </dk-lark-simulator>
+          </dk-slide>
+        </dk-deck>
+      `,
+      {
+        selectors: [
+          "dk-lark-simulator",
+          "dk-lark-simulator .dk-lark-message",
+          "dk-lark-simulator .dk-lark-bubble",
+        ],
+      }
+    );
+    await flushReady();
+
+    click(window, document.querySelector(".dk-comment-toggle"));
+
+    const bubbleText = document.getElementById("bubble-text");
+    document.elementsFromPoint = vi.fn(() => [bubbleText]);
+    click(window, bubbleText);
+
+    const target = document.querySelector(".dk-comment-target").textContent;
+    expect(target).toContain("div");
+    expect(target).toContain("Market update");
+    expect(target).not.toContain("dk-lark-simulator");
+  });
 });
 
-function installOverlay(bodyHtml) {
+function installOverlay(bodyHtml, options = {}) {
   const window = new Window({ url: "http://127.0.0.1:4317/deck.html" });
   const { document } = window;
   document.body.innerHTML = bodyHtml;
   window.__DECKNOW__ = {
-    getSelectableSelectors: () => ["dk-text"],
+    getSelectableSelectors: () => options.selectors || ["dk-text"],
     ready: Promise.resolve(),
     screenshotState: () => ({ slideNumber: 1 }),
   };

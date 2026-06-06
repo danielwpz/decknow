@@ -56,6 +56,9 @@ importers:
       '@decknow/plugin-diagram-basic':
         specifier: workspace:*
         version: link:../../plugins/diagram-basic
+      '@decknow/plugin-lark-simulator':
+        specifier: workspace:*
+        version: link:../../plugins/lark-simulator
       '@decknow/plugin-theme-paper-ink':
         specifier: workspace:*
         version: link:../../plugins/theme-paper-ink
@@ -66,6 +69,8 @@ importers:
   packages/schema: {}
 
   plugins/diagram-basic: {}
+
+  plugins/lark-simulator: {}
 
   plugins/theme-paper-ink: {}
 

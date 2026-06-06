@@ -62,6 +62,28 @@ describe("cli core", () => {
     expect(result.warnings.some((warning) => warning.includes("Raw <script> detected"))).toBe(true);
   });
 
+  it("allows declarative simulator JSON without a raw script warning", () => {
+    const file = writeTempFile(
+      "deck.html",
+      `<!doctype html>
+      <script src="../packages/runtime-standard/decknow.js"></script>
+      <dk-deck>
+        <dk-slide>
+          <dk-lark-simulator>
+            <script type="application/json">{ "accounts": {} }</script>
+          </dk-lark-simulator>
+        </dk-slide>
+      </dk-deck>`
+    );
+
+    const result = validateHtml(file);
+
+    expect(result.ok).toBe(true);
+    expect(result.warnings.some((warning) => warning.includes("Raw <script> detected"))).toBe(
+      false
+    );
+  });
+
   it("reports missing deck and slide roots as validation errors", () => {
     const file = writeTempFile("empty.html", "<main>No deck here</main>");
 

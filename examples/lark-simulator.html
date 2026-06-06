@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Decknow Lark Simulator</title>
+    <script src="../packages/runtime-standard/decknow.js"></script>
+  </head>
+  <body>
+    <dk-deck theme="terminal-green" fit="contain">
+      <dk-slide surface="none" content-width="full">
+        <dk-lark-simulator step="1">
+          <script type="application/json">
+            {
+              "accounts": {
+                "alex": {
+                  "name": "Alex",
+                  "email": "alex@example.com",
+                  "subtitle": "Operations",
+                  "avatar": { "text": "A", "from": "#3370ff", "to": "#1b4ecc" },
+                  "botChatId": "assistant",
+                  "chats": [
+                    {
+                      "id": "assistant",
+                      "name": "Assistant Bot",
+                      "tag": "Bot",
+                      "subtitle": "Workflow helper",
+                      "avatar": { "icon": "bot", "from": "#3370ff", "to": "#1b4ecc" },
+                      "time": "09:31",
+                      "preview": "Summary is ready",
+                      "pinned": true
+                    },
+                    {
+                      "id": "project-room",
+                      "name": "Project Room",
+                      "avatar": { "text": "P", "color": "#596273" },
+                      "time": "09:18",
+                      "preview": "Review notes before the deadline"
+                    }
+                  ]
+                }
+              },
+              "initial": {
+                "account": "alex",
+                "chat": "assistant",
+                "messages": {
+                  "assistant": [
+                    {
+                      "from": "bot",
+                      "time": "09:28",
+                      "text": "I prepared the weekly summary with three open items."
+                    }
+                  ]
+                }
+              },
+              "script": [
+                {
+                  "do": [
+                    ["type", "Send the summary to Project Room"],
+                    ["send"]
+                  ]
+                },
+                {
+                  "do": [
+                    ["reply", "Sent to Project Room with priority notes."],
+                    ["highlight", "chat:project-room", 0]
+                  ]
+                }
+              ]
+            }
+          </script>
+        </dk-lark-simulator>
+      </dk-slide>
+    </dk-deck>
+  </body>
+</html>

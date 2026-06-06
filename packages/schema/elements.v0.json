@@ -49,6 +49,7 @@
         "dk-stack",
         "dk-flow",
         "dk-pyramid",
+        "dk-lark-simulator",
         "dk-raw"
       ]
     },
@@ -74,7 +75,7 @@
         "valign": ["top", "center", "bottom", "stretch"],
         "content-width": ["auto", "prose", "wide", "full"]
       },
-      "children": ["flow", "dk-flow", "dk-pyramid"]
+      "children": ["flow", "dk-flow", "dk-pyramid", "dk-lark-simulator"]
     },
     "dk-stack": {
       "description": "A vertical or horizontal content group.",
@@ -86,7 +87,17 @@
         "responsive": ["auto", "none"],
         "content-width": ["auto", "prose", "wide", "full"]
       },
-      "children": ["flow", "dk-flow", "dk-pyramid"]
+      "children": ["flow", "dk-flow", "dk-pyramid", "dk-lark-simulator"]
+    },
+    "dk-lark-simulator": {
+      "description": "Built-in scripted Lark-style UI simulator. AI provides JSON state and action scripts; runtime owns desktop/mobile rendering and interaction animation.",
+      "attributes": {
+        "device": ["auto", "desktop", "mobile"],
+        "appearance": ["auto", "light", "dark"],
+        "step": "integer",
+        "autoplay": "boolean"
+      },
+      "children": ["json"]
     },
     "dk-flow": {
       "description": "Built-in diagram template for process flows. AI provides ordered semantic steps; runtime owns spacing, connectors, and responsive layout.",
