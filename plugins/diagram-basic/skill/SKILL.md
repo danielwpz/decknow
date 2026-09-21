@@ -30,6 +30,7 @@ Attributes:
 
 - `direction="auto|horizontal|vertical"`
 - `density="low|medium|high"`
+- `marker="auto|none"`
 - `responsive="auto|none"`
 
 ## Pyramid

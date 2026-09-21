@@ -106,9 +106,10 @@
         "density": ["low", "medium", "high"],
         "align": ["left", "center"],
         "arrows": ["auto", "none"],
+        "marker": ["auto", "none"],
         "responsive": ["auto", "none"]
       },
-      "children": ["dk-flow-step"]
+      "children": ["dk-flow-step", "dk-flow-connector"]
     },
     "dk-flow-step": {
       "description": "One semantic step inside dk-flow.",
@@ -117,6 +118,11 @@
         "emphasis": "boolean"
       },
       "children": ["flow"]
+    },
+    "dk-flow-connector": {
+      "description": "Runtime-generated connector between flow steps.",
+      "attributes": {},
+      "children": []
     },
     "dk-pyramid": {
       "description": "Built-in diagram template for layered hierarchy. AI provides ordered levels; runtime owns sizing and responsive layout.",

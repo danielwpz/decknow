@@ -19,8 +19,14 @@ describe("diagram-basic plugin", () => {
     expect(summary).toMatchObject({
       name: "diagram-basic",
       trusted: true,
-      elements: ["dk-flow", "dk-flow-step", "dk-pyramid", "dk-pyramid-level"],
-      selectable: ["dk-flow", "dk-flow-step", "dk-pyramid", "dk-pyramid-level"],
+      elements: ["dk-flow", "dk-flow-step", "dk-flow-connector", "dk-pyramid", "dk-pyramid-level"],
+      selectable: [
+        "dk-flow",
+        "dk-flow-step",
+        "dk-flow-connector",
+        "dk-pyramid",
+        "dk-pyramid-level",
+      ],
       styleIds: [
         "decknow-plugin-diagram-basic-flow-styles",
         "decknow-plugin-diagram-basic-pyramid-styles",
@@ -30,12 +36,21 @@ describe("diagram-basic plugin", () => {
       },
     });
     expect(summary.schema.elements).toHaveProperty("dk-flow");
+    expect(summary.schema.elements).toHaveProperty("dk-flow-connector");
     expect(summary.schema.elements).toHaveProperty("dk-pyramid");
     expect(env.customElements.get("dk-flow")).toBeDefined();
+    expect(env.customElements.get("dk-flow-connector")).toBeDefined();
     const flowStyles = env.document.getElementById("decknow-plugin-diagram-basic-flow-styles");
     expect(flowStyles).not.toBeNull();
     expect(flowStyles.textContent).toContain("--dk-flow-connector-bg-horizontal");
     expect(flowStyles.textContent).toContain("background: var(--dk-flow-connector-bg-horizontal)");
+    expect(flowStyles.textContent).toContain('dk-flow[marker="none"] dk-flow-step::before');
+    expect(flowStyles.textContent).toContain(
+      'dk-flow[data-dk-orientation="horizontal"] dk-flow-step'
+    );
+    expect(flowStyles.textContent).toContain("flex: 1 1 var(--dk-flow-step-basis, 0)");
+    expect(flowStyles.textContent).not.toContain("flex-basis: max-content");
+    expect(flowStyles.textContent).not.toContain("white-space: nowrap");
     expect(
       env.document.getElementById("decknow-plugin-diagram-basic-pyramid-styles")
     ).not.toBeNull();
@@ -68,6 +83,14 @@ describe("diagram-basic plugin", () => {
       "Render",
       "Inspect",
     ]);
+    expect(Array.from(flow.children, tagName)).toEqual([
+      "dk-flow-step",
+      "dk-flow-connector",
+      "dk-flow-step",
+      "dk-flow-connector",
+      "dk-flow-step",
+    ]);
+    expect(flow.querySelectorAll(":scope > dk-flow-connector")).toHaveLength(2);
 
     flow.setAttribute("direction", "horizontal");
     expect(flow.dataset.dkOrientation).toBe("horizontal");
@@ -102,6 +125,28 @@ describe("diagram-basic plugin", () => {
     expect(label.querySelector("dk-text")?.textContent).toBe("Body copy");
   });
 
+  it("supports markerless comparison flows with generated connectors", async () => {
+    const env = installDom();
+    const { createPluginRegistry, createDiagramBasicPlugin } = await loadModules();
+    const registry = createPluginRegistry(env, {
+      officialPluginNames: ["diagram-basic"],
+    });
+    registry.registerBuiltInPlugin(createDiagramBasicPlugin("test"));
+
+    const flow = env.document.createElement("dk-flow");
+    flow.setAttribute("marker", "none");
+    flow.setAttribute("responsive", "none");
+    flow.innerHTML = `
+      <dk-flow-step>Before</dk-flow-step>
+      <dk-flow-step>After</dk-flow-step>
+    `;
+    env.document.body.appendChild(flow);
+
+    flow.syncOrientation();
+    expect(flow.dataset.dkOrientation).toBe("horizontal");
+    expect(flow.querySelectorAll(":scope > dk-flow-connector")).toHaveLength(1);
+  });
+
   it("keeps pyramid geometry aligned and only falls back long labels per level", async () => {
     const env = installDom();
     installTextMeasurement(env, 10);
@@ -123,12 +168,12 @@ describe("diagram-basic plugin", () => {
     pyramid.syncLevels();
     const [top, middle, bottom] = Array.from(pyramid.querySelectorAll("dk-pyramid-level"));
 
-    expect(top.style.getPropertyValue("--dk-pyramid-left-top")).toBe("50%");
-    expect(top.style.getPropertyValue("--dk-pyramid-right-top")).toBe("50%");
-    expect(top.style.getPropertyValue("--dk-pyramid-left-bottom")).toBe("33.333%");
-    expect(top.style.getPropertyValue("--dk-pyramid-right-bottom")).toBe("66.667%");
-    expect(middle.style.getPropertyValue("--dk-pyramid-left-bottom")).toBe("16.667%");
-    expect(middle.style.getPropertyValue("--dk-pyramid-right-bottom")).toBe("83.333%");
+    expect(top.style.getPropertyValue("--dk-pyramid-left-top")).toBe("41%");
+    expect(top.style.getPropertyValue("--dk-pyramid-right-top")).toBe("59%");
+    expect(top.style.getPropertyValue("--dk-pyramid-left-bottom")).toBe("27.333%");
+    expect(top.style.getPropertyValue("--dk-pyramid-right-bottom")).toBe("72.667%");
+    expect(middle.style.getPropertyValue("--dk-pyramid-left-bottom")).toBe("13.667%");
+    expect(middle.style.getPropertyValue("--dk-pyramid-right-bottom")).toBe("86.333%");
 
     expect(top.dataset.dkLabelPlacement).toBe("inside");
     expect(middle.dataset.dkLabelPlacement).toBe("inside");
@@ -225,6 +270,10 @@ function rect({ width, height }) {
 
 function textContent(element) {
   return element.textContent;
+}
+
+function tagName(element) {
+  return element.tagName.toLowerCase();
 }
 
 class TestResizeObserver {

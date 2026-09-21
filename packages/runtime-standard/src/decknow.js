@@ -584,7 +584,8 @@ const coreRuntimeStyles = `
 
     dk-title {
       display: block;
-      --dk-auto-width: 15ch;
+      --dk-title-line-width: 22ch;
+      --dk-auto-width: min(100%, var(--dk-title-line-width));
       font-family: var(--dk-font-display);
       font-size: var(--dk-title-size);
       line-height: 0.96;
@@ -592,7 +593,8 @@ const coreRuntimeStyles = `
       font-weight: 800;
       color: var(--dk-slide-ink);
       text-wrap: balance;
-      overflow-wrap: anywhere;
+      overflow-wrap: break-word;
+      word-break: normal;
       text-shadow: 0 0 36px rgba(57, 211, 83, 0.12);
     }
 
@@ -1051,6 +1053,38 @@ const coreRuntimeStyles = `
 
     dk-stack[align="stretch"] {
       align-items: stretch;
+    }
+
+    dk-image {
+      display: block;
+      width: 100%;
+      min-width: 0;
+      min-height: 0;
+      color: var(--dk-muted);
+      overflow: hidden;
+    }
+
+    dk-image[frame] {
+      padding: var(--dk-region-pad);
+      border: 1px solid var(--dk-panel-border);
+      border-radius: 8px;
+      background: var(--dk-panel-surface-muted);
+      box-shadow: var(--dk-panel-shadow);
+    }
+
+    dk-image > img {
+      display: block;
+      width: 100%;
+      height: auto;
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      border-radius: 6px;
+    }
+
+    dk-image[fit="cover"] > img {
+      height: 100%;
+      object-fit: cover;
     }
 
     dk-raw {
@@ -2096,6 +2130,31 @@ class DKRegion extends HTMLElement {
   }
 }
 
+class DKImage extends HTMLElement {
+  static observedAttributes = ["src", "alt"];
+
+  connectedCallback() {
+    this.render();
+  }
+
+  attributeChangedCallback() {
+    this.render();
+  }
+
+  render() {
+    let image = this.querySelector(":scope > img[data-dk-image-media='true']");
+    if (!image) {
+      image = document.createElement("img");
+      image.dataset.dkImageMedia = "true";
+      image.decoding = "async";
+      image.loading = "lazy";
+      this.appendChild(image);
+    }
+    image.src = this.getAttribute("src") || "";
+    image.alt = this.getAttribute("alt") || "";
+  }
+}
+
 function clampInteger(value, min, max, fallback) {
   if (value === null || value === undefined || value === "") return fallback;
   const parsed = Number.parseInt(value, 10);
@@ -2119,6 +2178,7 @@ const coreElements = {
   "dk-grid": DKGrid,
   "dk-region": DKRegion,
   "dk-stack": plainElementClass(),
+  "dk-image": DKImage,
   "dk-raw": plainElementClass(),
   "dk-row": plainElementClass(),
   "dk-cell": plainElementClass(),
@@ -2148,6 +2208,7 @@ const coreSelectableElements = [
   "dk-grid",
   "dk-region",
   "dk-stack",
+  "dk-image",
   "dk-raw",
 ];
 

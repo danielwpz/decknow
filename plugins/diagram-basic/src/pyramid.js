@@ -27,7 +27,7 @@ export class DKPyramid extends HTMLElement {
   syncLevels() {
     const levels = Array.from(this.querySelectorAll(":scope > dk-pyramid-level"));
     const count = Math.max(1, levels.length);
-    const tipRatio = clampRatio(Number(this.getAttribute("tip-ratio") || 0), 0, 0.72);
+    const tipRatio = clampRatio(Number(this.getAttribute("tip-ratio") ?? 0.18), 0, 0.72);
     const placement = normalizePlacement(this.getAttribute("label-placement"));
     const width = this.getBoundingClientRect().width;
     const decisions = levels.map((level, index) => {
@@ -193,9 +193,9 @@ export const pyramidStyles = `
     max-width: min(100%, 980px);
     flex-direction: column;
     align-items: center;
-    gap: 2px;
+    gap: clamp(8px, 1.1cqh, 13px);
     margin-inline: auto;
-    filter: drop-shadow(0 12px 28px rgba(0, 0, 0, 0.28));
+    filter: none;
   }
 
   dk-pyramid[data-dk-has-side-labels="true"] {
@@ -204,11 +204,11 @@ export const pyramidStyles = `
   }
 
   dk-pyramid[density="high"] {
-    gap: 1px;
+    gap: clamp(6px, 0.8cqh, 10px);
   }
 
   dk-pyramid[density="low"] {
-    gap: clamp(4px, 0.7cqw, 8px);
+    gap: clamp(12px, 1.5cqh, 18px);
   }
 
   dk-pyramid[fit="fill"] {
@@ -243,11 +243,24 @@ export const pyramidStyles = `
     clip-path: polygon(
       var(--dk-pyramid-left-top, 40%) 0,
       var(--dk-pyramid-right-top, 60%) 0,
-      var(--dk-pyramid-right-bottom, 100%) 100%,
-      var(--dk-pyramid-left-bottom, 0) 100%
+      var(--dk-pyramid-right-bottom, 100%) calc(100% - 5px),
+      calc(var(--dk-pyramid-right-bottom, 100%) - 5px) 100%,
+      calc(var(--dk-pyramid-left-bottom, 0%) + 5px) 100%,
+      var(--dk-pyramid-left-bottom, 0) calc(100% - 5px)
     );
-    background: var(--dk-pyramid-level-surface, var(--dk-panel-surface));
-    box-shadow: inset 0 0 0 1px var(--dk-pyramid-level-border, var(--dk-panel-border));
+    background: var(--dk-pyramid-level-border, var(--dk-panel-border));
+    filter: drop-shadow(0 10px 18px rgba(0, 0, 0, 0.16));
+  }
+
+  .dk-pyramid-level-shape::before {
+    content: "";
+    position: absolute;
+    inset: 1px;
+    clip-path: inherit;
+    background:
+      linear-gradient(110deg, rgba(255, 255, 255, 0.055), transparent 38%),
+      var(--dk-pyramid-level-surface, var(--dk-panel-surface)),
+      var(--dk-slide-solid-surface, #0b0f10);
   }
 
   .dk-pyramid-level-label {
@@ -324,16 +337,52 @@ export const pyramidStyles = `
 
   @container dk-slide (max-width: 560px) {
     dk-pyramid {
-      gap: clamp(6px, 1.6cqw, 10px);
+      gap: clamp(5px, 1.4cqw, 8px);
     }
 
     dk-pyramid[fit="fill"] {
-      min-height: min(90%, clamp(210px, 42cqh, 330px));
+      flex: 0 0 auto;
+      min-height: clamp(130px, 25cqh, 180px);
     }
 
     dk-pyramid-level {
       min-height: clamp(36px, 9cqh, 58px);
       font-size: var(--dk-text-size-phone);
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    dk-slide[data-active="true"] .dk-pyramid-level-shape {
+      animation: dk-pyramid-slice-in 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+      animation-delay: calc(var(--dk-pyramid-level-index, 1) * 36ms);
+      transform-origin: center bottom;
+    }
+
+    dk-slide[data-active="true"] .dk-pyramid-level-label {
+      animation: dk-pyramid-label-in 280ms ease-out both;
+      animation-delay: calc(80ms + var(--dk-pyramid-level-index, 1) * 36ms);
+    }
+  }
+
+  @keyframes dk-pyramid-slice-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 10px, 0) scaleX(0.965);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scaleX(1);
+    }
+  }
+
+  @keyframes dk-pyramid-label-in {
+    from {
+      opacity: 0;
+      transform: translate3d(0, 5px, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
     }
   }
 `;

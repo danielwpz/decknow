@@ -23,7 +23,7 @@ describe("standard runtime plugin bootstrap", () => {
     });
     expect(
       env.document.getElementById("decknow-plugin-theme-terminal-green-tokens-styles")?.textContent
-    ).toContain("--dk-deck-bg: #050608");
+    ).toContain("--dk-deck-bg: #050709");
     const paperInkTheme = env.window.__DECKNOW__.getPlugin("theme:paper-ink");
     expect(paperInkTheme).toMatchObject({
       name: "theme:paper-ink",
@@ -64,6 +64,19 @@ describe("standard runtime plugin bootstrap", () => {
     expect(coreStyles).toContain('[width="wide"]');
     expect(coreStyles).toContain("--dk-width: 100%");
     expect(coreStyles).toContain("--dk-auto-width: 68ch");
+  });
+
+  it("keeps title line width broad enough before falling back to wrapping", async () => {
+    const env = installDom();
+
+    await import("./decknow.js");
+
+    const coreStyles =
+      env.document.getElementById("decknow-plugin-core-runtime-styles")?.textContent || "";
+    expect(coreStyles).toContain("--dk-title-line-width: 22ch");
+    expect(coreStyles).toContain("--dk-auto-width: min(100%, var(--dk-title-line-width))");
+    expect(coreStyles).toContain("overflow-wrap: break-word");
+    expect(coreStyles).toContain("word-break: normal");
   });
 
   it("gives dk-raw a minimal themed HTML baseline without owning raw markup", async () => {

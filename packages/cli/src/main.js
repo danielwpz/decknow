@@ -709,7 +709,7 @@ async function runScreenshot(argv) {
         await page.evaluate((step) => window.__DECKNOW__.setStep(step), Number(argv.step));
       }
       await page.evaluate(() => document.fonts?.ready);
-      await page.waitForTimeout(120);
+      await page.waitForTimeout(560);
 
       const filename = `slide-${String(index + 1).padStart(3, "0")}-${viewport.width}x${viewport.height}.png`;
       const filePath = path.join(outputDir, filename);
@@ -748,7 +748,7 @@ async function runInspect(argv) {
         await page.evaluate((step) => window.__DECKNOW__.setStep(step), Number(argv.step));
       }
       await page.evaluate(() => document.fonts?.ready);
-      await page.waitForTimeout(120);
+      await page.waitForTimeout(560);
       slides.push(await inspectActiveSlide(page, selector));
     }
 

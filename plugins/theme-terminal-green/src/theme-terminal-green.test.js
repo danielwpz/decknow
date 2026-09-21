@@ -39,6 +39,21 @@ describe("terminal-green theme plugin", () => {
     expect(style).not.toBeNull();
     expect(style.dataset.dkPlugin).toBe("theme:terminal-green");
     expect(style.textContent).toContain('dk-deck[theme="terminal-green"]');
-    expect(style.textContent).toContain("--dk-accent: #39d353");
+    expect(style.textContent).toContain("--dk-accent: #a7e86c");
+    expect(style.textContent).toContain("--dk-accent-2: #67d5e5");
+    expect(style.textContent).toContain("--dk-accent-warm: #f2aa60");
+    expect(style.textContent).toContain('--dk-font-display: "SF Pro Display"');
+    expect(style.textContent).toContain("--dk-title-size: clamp(46px, 7.6cqw, 110px)");
+    expect(style.textContent).toContain(
+      'dk-deck[theme="terminal-green"] dk-region[frame] > dk-heading:first-child'
+    );
+    expect(style.textContent).toContain(
+      'dk-grid[columns="3"]:has(> dk-region[frame]:nth-child(3):last-child)'
+    );
+    expect(style.textContent).toContain(
+      'dk-deck[theme="terminal-green"] dk-list[ordered] dk-item::before'
+    );
+    expect(style.textContent).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(style.textContent).toContain("@keyframes dk-terminal-content-in");
   });
 });

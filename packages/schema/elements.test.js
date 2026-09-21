@@ -21,11 +21,13 @@ describe("element schema manifest", () => {
     expect(manifest.elements["dk-flow"]).toMatchObject({
       attributes: {
         direction: ["auto", "horizontal", "vertical"],
+        marker: ["auto", "none"],
         responsive: ["auto", "none"],
       },
-      children: ["dk-flow-step"],
+      children: ["dk-flow-step", "dk-flow-connector"],
     });
     expect(manifest.elements["dk-flow-step"].children).toEqual(["flow"]);
+    expect(manifest.elements["dk-flow-connector"].children).toEqual([]);
     expect(manifest.elements["dk-pyramid"]).toMatchObject({
       attributes: {
         fit: ["auto", "fill"],
